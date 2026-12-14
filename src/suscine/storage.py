@@ -7,6 +7,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 
 from suscine.diff import compare_movies, screening_keys
+from suscine.rendered import poster_url
 
 DEFAULT_DB = Path("data/suscine.db")
 
@@ -44,6 +45,9 @@ def save_capture(database: Path, cinema: str, day: date, observed: datetime, mov
         for url in result["baseline"] + result["compared"]:
             movie = current[url]
             payload = {key: movie.get(key) for key in ("title", "status", "screenings")}
+            payload["poster_url"] = poster_url(movie.get("poster_url")) or previous.get(
+                url, {}
+            ).get("poster_url")
             db.execute(
                 """
                 INSERT INTO schedules (cinema, day, url, observed, movie) VALUES (?, ?, ?, ?, ?)
@@ -67,8 +71,26 @@ def save_capture(database: Path, cinema: str, day: date, observed: datetime, mov
         return result
 
 
+def picker_posters(path: Path) -> dict[str, str]:
+    """Optional local picker export for schedules captured before posters were supported."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict) or not isinstance(data.get("movies"), list):
+        return {}
+    return {
+        movie["url"]: image
+        for movie in data["movies"]
+        if isinstance(movie, dict)
+        and isinstance(movie.get("url"), str)
+        and (image := poster_url(movie.get("poster_url")))
+    }
+
+
 def read_schedules(database: Path) -> list[dict]:
     """Read the last confirmed result per scope for the local preview."""
+    posters = picker_posters(database.with_name("picker.json"))
     with closing(sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)) as db:
         rows = db.execute(
             "SELECT day, cinema, url, observed, movie FROM schedules ORDER BY day, cinema, url"
@@ -83,6 +105,7 @@ def read_schedules(database: Path) -> list[dict]:
                     "observed_at": observed,
                     "cinema": cinema,
                     "url": url,
+                    "poster_url": poster_url(movie.get("poster_url")) or posters.get(url),
                     "title": movie.get("title") or url.rsplit("/", 1)[1],
                     "times": sorted(keys) if keys is not None else None,
                 }

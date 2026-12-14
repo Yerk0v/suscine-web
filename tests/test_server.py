@@ -26,6 +26,8 @@ def test_routes_do_not_create_or_serve_database(tmp_path: Path):
     status, headers, page = request(database, "/")
     assert status == 200 and b"text/html" in headers
     assert b"let captures = null;" in page and b"/api/schedules" in page
+    assert b"function posterArt(" in page and b"function dateWindow(" in page
+    assert b"/*STYLES*/" not in page and b"/*SCRIPT*/" not in page
     assert request(database, "/private.db")[0] == 404
     assert request(database, "/api/schedules", "POST")[0] == 501
     assert request(database, "/api/schedules")[0] == 503

@@ -64,7 +64,7 @@ result is `unknown`.
 - `unknown` with `null` means the schedule could not be confirmed or read.
 
 For December 23–25, run the command once for each date and use a different
-output file. Subscription date ranges and multiple cinemas are future work.
+output file. The demo can group these dates and cinemas in one watch.
 See [IDEA.md](IDEA.md).
 
 ## Export one cinema and date from the browser
@@ -117,6 +117,17 @@ time in Santiago. A failed read leaves the last view visible with a warning.
 Alerts are simulated in the current tab. This local development server
 binds only to 127.0.0.1 and makes no requests to Cinemark.
 
+### Movie posters and email preview
+
+Browser captures can include a poster URL from the matching movie card.
+For older schedules, use `uv run suscine --picker --output data/picker.json`
+to refresh the optional catalog beside the SQLite database. The viewer uses
+the movie URL to match posters. Both previews load available poster links
+directly in the browser and fall back to generated artwork offline or on error.
+
+The optional email field uses browser validation. Its value lives with the
+simulated alert in the current tab and disappears on reload.
+
 ## Build a standalone preview
 
 Build a standalone page using any saved browser exports. For example,
@@ -128,8 +139,14 @@ open data/preview.html
 
 Use your own filenames on a fresh checkout. The newest observation wins per
 movie, cinema and day. The page embeds local schedule data and works offline.
-Choose a cinema, date and movie, then filter by language. Try creating two
-alerts, switching cinemas and removing one alert. Reload to reset the demo.
+Search for a movie and open its portrait card. Choose one date, a range of
+2–14 days including both endpoints, or any date. Pick one or more cinemas or
+leave Todos selected. Language and format preferences apply to the schedule
+preview and the simulated watch. Open Horarios guardados for saved times
+and confirmation dates. A missing capture stays unverified.
+
+Create an alert even for a future date without a saved schedule. In Mis
+alertas, edit or remove it. Reloading the tab clears the simulation.
 No email, background collection or persistent subscription is involved.
 
 ## Notebook
@@ -151,6 +168,11 @@ uv run pytest -q
 uv run ruff check .
 uv run ruff format --check .
 ```
+
+With Google Chrome installed, run `uv run pytest -q tests/viewer_chrome.py`
+for the frontend regression tests. Playwright supplies a local test feed and
+advances the browser clock to exercise refresh and recovery without a database
+or a running server.
 
 ## Compare browser exports offline
 

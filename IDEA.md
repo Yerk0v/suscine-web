@@ -5,15 +5,14 @@ A movie filter can narrow it to one title. The browser confirms the date and
 cinema before interpreting the schedule. A confirmed empty schedule is a
 valid observation. An unknown or failed result leaves the previous state intact.
 
-Later, a subscription could choose:
+The local demo supports these watch preferences:
 
 - **Specific date**. Check one selected calendar day. Hour filters can wait.
 - **Date range**. Check each date in an inclusive window of 2 to 14 days.
   December 23–25 is a three-day example.
 - **Any available date**. Check the dates the cinema currently publishes.
 
-Start with one mandatory cinema. Later, let subscribers select several cinemas
-or any cinema. Share each movie/cinema/date lookup across subscribers who need
+The demo accepts one cinema, multiple cinemas or all cinemas. Share each movie/cinema/date lookup across subscribers who need
 it. Compare against the last successful observation and notify when a screening
 is added. A listed screening can be sold out, so a future seat-availability
 notification needs its own verified signal. Email delivery, recurring jobs,
@@ -68,13 +67,17 @@ to a separate worker, one consumer subscription can serve all users. Check
 delivery IDs on retries and use the same idempotency key with a sender that
 supports it. Pub/Sub message IDs alone cannot deduplicate a republished event.
 
-## Next frontend iteration
+## Frontend demo and remaining work
 
-The current preview shows saved schedules for one cinema and day at a time.
-Add an explicit date range and any-date choice, then multiple cinemas and a
-format filter. Let users review, edit and cancel saved watches. Indicate the
-last confirmed observation and distinguish an unknown attempt from an empty
-schedule. Keep simulated alerts clearly labeled until delivery exists.
+The movie-first preview supports date, cinema, language and format preferences.
+Users can review, edit and remove simulated watches in the current tab.
+A saved schedule shows its last confirmation time. Missing coverage and
+confirmed empty results have separate messages.
+
+Next, persist watches and evaluate them against new screening events. The
+collector still checks a single cinema and day per run. The feed retains
+confirmed state, so a later failed attempt needs separate tracking before
+the UI can flag a stale observation. Premium preferences need live validation.
 
 ## Extraction backlog
 

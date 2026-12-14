@@ -185,3 +185,26 @@ def test_browser_batch_passes_cinema_and_limit_to_collector(monkeypatch, capsys)
     movies = json.loads(output.out)["movies"]
     assert [movie["title"] for movie in movies] == ["First", "Second"]
     assert movies[1]["screenings"] is None
+
+
+def test_picker_associates_only_validated_poster_links():
+    from suscine.rendered import Picker
+
+    picker = Picker()
+    prefix = "/_next/image?url=https%3A%2F%2Fcdn.cinemark.cl%2Fcontent%2Fposters%2F"
+    picker.feed(f"""
+        <a href="/pelicula/first"><img src="/icon.png">
+        <img srcset="{prefix}HO123.jpg&amp;w=640&amp;q=75 640w,
+        {prefix}HO123.jpg&amp;w=3840&amp;q=75 3840w">
+        <h3>First</h3></a>
+        <a href="/pelicula/second"><img src="https://cdn.cinemark.cl/content/posters/HO456.jpg">
+        <h3>Second</h3></a>
+        <a href="/pelicula/third"><img src="/_next/image?url=https://example.org/a.jpg&w=640&q=75">
+        <h3>Third</h3></a>
+    """)
+    picker.close()
+    first, second, third = picker.movies
+    assert first["poster_url"].startswith(ORIGIN + "/_next/image?")
+    assert first["poster_url"].endswith("HO123.jpg&w=640&q=75")
+    assert second["poster_url"] == "https://cdn.cinemark.cl/content/posters/HO456.jpg"
+    assert "poster_url" not in third
