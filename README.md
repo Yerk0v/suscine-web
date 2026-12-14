@@ -143,3 +143,35 @@ The command is stateless. Replaying a changed pair prints the same event IDs.
 Passing identical snapshots produces zero events. Earlier browser exports
 without card counts rely on their original observed status. Use fresh exports
 for notification baselines because older parsers could miss grouped times.
+
+## Save confirmed schedules locally
+
+Replay saved browser exports through the application. The default database
+is `data/suscine.db`. Each line of output summarizes one capture.
+
+```bash
+uv run suscine store screenings-test-8.json duna-test.json ebenezer-test.json gran-avenida-test.json
+uv run python preview/build.py --db data/suscine.db
+open data/preview.html
+```
+
+Use your own filenames, or collect and save in one command with a date
+offered by the cinema. Omitting the date selects today in Santiago.
+
+```bash
+uv run suscine --browser --cinema "Cinemark Gran Avenida" --limit 4 --db data/suscine.db
+```
+
+The first confirmed observation per movie, cinema and date establishes a
+baseline. A newer confirmed result replaces it. An explicit empty schedule
+counts. Unknown movies, missing cards, retries and older captures preserve
+the last confirmed state. Captures commit independently in time order.
+SQLite saves the baseline and new pending events in one transaction.
+A previously recorded event ID cannot trigger again for the same screening.
+
+Rebuild the HTML after each run to see the last confirmed schedules, which
+may be older than the last attempt. The preview reads SQLite in read-only
+mode and embeds the results into a static file. Alerts still live in the tab.
+No server is needed locally. For a later deployment, one HTTP service can
+serve both the interface and API while a separate scheduled job checks
+cinemas. Both would need a shared durable store.

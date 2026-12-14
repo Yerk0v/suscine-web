@@ -2,9 +2,11 @@
 
 import argparse
 import json
+import sqlite3
 from pathlib import Path
 
 from suscine.diff import load_capture, screening_keys
+from suscine.storage import read_schedules
 
 
 def build(paths: list[Path]) -> str:
@@ -26,9 +28,12 @@ def build(paths: list[Path]) -> str:
                     "times": sorted(keys) if keys is not None else None,
                 },
             )
-    if not latest:
-        raise ValueError("No movies in the selected exports")
-    records = [record for _, record in latest.values()]
+    return render([record for _, record in latest.values()])
+
+
+def render(records: list[dict]) -> str:
+    if not records:
+        raise ValueError("No movies available for the preview")
     payload = json.dumps(records, ensure_ascii=False).replace("<", "\\u003c")
     return (
         Path(__file__)
@@ -40,13 +45,16 @@ def build(paths: list[Path]) -> str:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("exports", nargs="+", type=Path)
+    parser.add_argument("exports", nargs="*", type=Path)
+    parser.add_argument("--db", type=Path, help="Read confirmed schedules from SQLite")
     args = parser.parse_args()
+    if bool(args.db) == bool(args.exports):
+        parser.error("Provide either --db PATH or browser exports")
     output = Path("data/preview.html")
     try:
-        html = build(args.exports)
+        html = render(read_schedules(args.db)) if args.db else build(args.exports)
         output.parent.mkdir(exist_ok=True)
         output.write_text(html, encoding="utf-8")
-    except (ValueError, OSError) as error:
+    except (ValueError, OSError, sqlite3.Error) as error:
         parser.error(str(error))
     print(output.resolve().as_uri())

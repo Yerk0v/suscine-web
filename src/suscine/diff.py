@@ -10,9 +10,17 @@ from suscine.browser import SANTIAGO
 
 
 def load_capture(path: Path) -> tuple[str, date, datetime, dict]:
-    data = json.loads(path.read_text(encoding="utf-8"))
+    return parse_capture(json.loads(path.read_text(encoding="utf-8")), str(path))
+
+
+def parse_capture(data: dict, path: str = "browser capture") -> tuple[str, date, datetime, dict]:
     if not isinstance(data, dict) or data.get("source_kind") != "browser":
         raise ValueError(f"{path} must be a browser export")
+    if (
+        data.get("status", "success") != "success"
+        or data.get("completeness", "complete") != "complete"
+    ):
+        raise ValueError(f"Cannot use an incomplete capture from {path}")
     scope = data.get("capture_scope")
     movies = data.get("movies")
     if not isinstance(scope, dict) or not isinstance(movies, list):
@@ -39,13 +47,15 @@ def load_capture(path: Path) -> tuple[str, date, datetime, dict]:
 
 def screening_keys(movie: dict, cinema: str, day: date) -> set[tuple[str, str, str]] | None:
     rows = movie.get("screenings")
-    if movie.get("status") == "no_screenings" and rows == []:
-        return set()
-    if movie.get("status") != "observed" or not isinstance(rows, list) or not rows:
+    if not isinstance(rows, list):
         return None
     for count in ("visible_cards", "parsed_rows"):
         if count in movie and movie[count] != len(rows):
             return None
+    if movie.get("status") == "no_screenings" and rows == []:
+        return set()
+    if movie.get("status") != "observed" or not rows:
+        return None
     keys = set()
     for row in rows:
         if not isinstance(row, dict) or (
@@ -73,6 +83,12 @@ def compare(before: Path | None, after: Path) -> dict:
         if earlier > observed or (earlier == observed and previous != current):
             raise ValueError("Supply the earlier capture first, with distinct observation times")
 
+    return compare_movies(cinema, day, observed, previous, current)
+
+
+def compare_movies(
+    cinema: str, day: date, observed: datetime, previous: dict, current: dict
+) -> dict:
     result = {
         "cinema": cinema,
         "date": day.isoformat(),
