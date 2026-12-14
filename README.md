@@ -1,0 +1,145 @@
+# Suscine
+
+A small CLI that reads Cinemark Chile public pages and exports JSON. Python
+3.12, HTTPX, and the standard library are enough for this first version.
+
+```bash
+uv sync --locked
+uv run suscine
+uv run suscine --output movies.json
+uv run suscine --picker --output picker.json
+uv run suscine --movie avengers-doomsday --output movie.json
+```
+
+The homepage JSON-LD supplies movie titles and links. Use the last part of a
+movie link as its slug. `--picker` reads the movie cards on `/which-movie`
+and adds `duration_minutes` when it can parse the card text. The homepage output
+keeps its original shape. Neither listing establishes a particular cinema's
+schedule. A movie page can supply its heading and any supported
+structured records directly present in its HTML. The JSON also includes the
+source URL and UTC observation time. It can be read as a single document or
+transformed into individual records for a document database.
+
+**Screenings are still unverified on the public HTML pages.** The observed
+homepage listed movies, and the reviewed Avengers page showed movie details
+such as duration and release date. The browser previously loaded the schedule
+separately. This CLI makes one GET to `www.cinemark.cl` per invocation.
+`screenings: null` means no usable screening records were found in the
+document. It says nothing about availability. The parser recognizes explicit
+Schema.org `ScreeningEvent` records with a name, venue and offset-aware start.
+That path has fixture coverage. Its presence on Cinemark remains unverified.
+
+[Reviewed movie page](https://www.cinemark.cl/pelicula/avengers-doomsday) ·
+[ScreeningEvent vocabulary](https://schema.org/ScreeningEvent)
+
+## Collect a cinema schedule for one date
+
+With Chrome and Playwright installed in your project environment:
+
+```bash
+uv run --no-sync suscine --browser --date 2026-12-23 \
+  --cinema "Cinemark Alto Las Condes" --movie avengers-doomsday \
+  --output screenings-2026-12-23.json
+```
+
+With `--movie`, Suscine checks that movie directly even if its card disappears.
+Add `--limit 4` to check it first and up to three other movies from the picker.
+Each movie has its own result. Omit `--movie` to read the picker in order. Omitting `--date` uses today's date in Santiago. If
+Playwright is absent, use `uv run --with 'playwright>=1.51,<2' suscine ...`.
+
+Chrome opens the dated movie picker, chooses the cinema and clicks **Aplicar**.
+Suscine confirms the cinema even if Aplicar clears the date from the URL.
+The picker supplies candidate movies. Each movie page must
+confirm the requested cinema and date, and the date control has to expose a
+recognizable selected state. After a date change, Suscine waits for changed
+showtimes, replacement cards, or a new empty message. If the site reuses the
+same cards with identical times, the date change remains unverified and the
+result is `unknown`.
+
+- `observed` requires parsed times to match visible card times, including repeated
+  hours. Compare `visible_cards` and `parsed_rows` when diagnosing missing rows.
+  A mismatch returns `unknown` and excludes the rows from the schedule.
+- `no_screenings` with `[]` means the site displayed its explicit empty message
+  within a confirmed cinema/date scope.
+- `unknown` with `null` means the schedule could not be confirmed or read.
+
+For December 23–25, run the command once for each date and use a different
+output file. Subscription date ranges and multiple cinemas are future work.
+See [IDEA.md](IDEA.md).
+
+## Export one cinema and date from the browser
+
+1. Open the public movie page in Chrome, choose a cinema, and select a date.
+2. In DevTools **Elements**, select the HTML element enclosing only that cinema's
+   schedule for that date. Use **Copy → Copy outerHTML** and paste it into
+   `schedule.html`. The selected element needs to contain the format, language,
+   and time for each screening.
+3. Pass the cinema and exact selected date as capture labels:
+
+```bash
+uv run suscine --movie hechizo-bienvenidos-a-hexe \
+  --rendered-html schedule.html --cinema "Cinemark Alto Las Condes" \
+  --date 2026-12-13 --output screenings.json
+```
+
+This imports one rendered fragment offline. The cinema and date come from your
+selection. Use a separate capture for each cinema and date. The parser uses the
+three classes observed for time, format, and language, so it can miss records if
+Cinemark changes its CSS or grouping. It leaves `screenings: null` when it finds
+no recognizable rows. The availability legend describes possible states. It
+does not tell us whether a particular showing has seats, so each row's
+`availability` stays null. This path was tested with representative markup,
+and still needs a check against a real copied fragment.
+
+## Try the local interface
+
+Build a standalone page using any saved browser exports. For example,
+
+```bash
+uv run python preview/build.py screenings-test-8.json duna-test.json ebenezer-test.json gran-avenida-test.json screenings-2026-12-23.json
+open data/preview.html
+```
+
+Use your own filenames on a fresh checkout. The newest observation wins per
+movie, cinema and day. The page embeds local schedule data and works offline.
+Choose a cinema, date and movie, then filter by language. Try creating two
+alerts, switching cinemas and removing one alert. Reload to reset the demo.
+No email, background collection or persistent subscription is involved.
+
+## Notebook
+
+```bash
+uv sync --locked --group notebook
+```
+
+Open [the walkthrough](notebooks/cinemark.ipynb), choose `.venv/bin/python`
+and run offline. The chart uses local exports and the simulated change runs
+without any captures. The optional HTTPX cells expose decoded page bodies in
+memory when enabled. Clear displayed previews before saving or sharing.
+
+See [legal and commercial context](LEGAL.md) before using the data beyond this
+educational project.
+
+```bash
+uv run pytest -q
+uv run ruff check .
+uv run ruff format --check .
+```
+
+## Compare browser exports offline
+
+```bash
+uv run suscine diff before.json
+uv run suscine diff before.json after.json
+```
+
+The first command previews a baseline. The second prints new future screenings
+for matching movie URLs at the same cinema and date. Future means after the
+later capture time, so historical runs replay consistently. A confirmed empty
+schedule counts as a baseline. The output lists newly baselined, compared and
+skipped movies. Keep the last confirmed result per movie across failed runs.
+
+The command is stateless. Replaying a changed pair prints the same event IDs.
+Passing identical snapshots produces zero events. Earlier browser exports
+without card counts rely on their original observed status. Use fresh exports
+for notification baselines because older parsers could miss grouped times.

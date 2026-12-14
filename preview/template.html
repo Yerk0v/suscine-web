@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="es-CL">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Suscine · Cartelera</title>
+<style>
+* {box-sizing:border-box}
+body {margin:0; background:#121318; color:#faf7ed; font:16px/1.5 system-ui,sans-serif}
+main {max-width:1080px; margin:auto; padding:24px clamp(16px,4vw,50px)}
+header,.row {display:flex; justify-content:space-between; align-items:center; gap:16px}
+header {padding-bottom:18px; border-bottom:1px solid #393940}
+strong {letter-spacing:-1.4px; font-size:26px}
+strong:before {content:""; display:inline-block; background:repeating-linear-gradient(90deg,#ff825d 0 6px,transparent 6px 10px); width:26px; height:20px; transform:skew(-22deg); margin-right:9px}
+h1 {font-size:clamp(36px,6vw,62px); letter-spacing:-.055em; line-height:1; margin:42px 0 24px}
+h2 {font-size:24px; line-height:1.15; letter-spacing:-.6px; margin:16px 0}
+small,label {color:#c2c2cc; font-size:14px}
+button,select {font:inherit; color:inherit; cursor:pointer; border:1px solid #42434c; border-radius:10px; background:#1f2028; padding:12px}
+button:hover {border-color:#ff825d}
+:focus-visible {outline:3px solid #529aff; outline-offset:3px}
+select {display:block; width:100%; margin-top:5px; color:#fff}
+.filters,.layout {display:grid; gap:24px; grid-template-columns:1.25fr 1fr; margin-bottom:26px}
+#movies button {display:flex; align-items:center; text-align:left; width:100%; border:0; border-bottom:1px solid #33343b; border-radius:0; padding:18px 14px; background:none; gap:16px; font-size:15px; font-weight:650}
+#movies span {margin-left:auto; color:#babac2; white-space:nowrap; font-weight:400; font-size:14px}
+#movies button:hover {background:#292831}
+#movies button[aria-pressed=true] {color:#ff9979; background:#302323; box-shadow:inset 3px 0 #ff825d}
+article {background:#fff3dc; color:#201d1b; border-radius:18px; align-self:start; padding:24px; min-width:0}
+article small, article label {color:#5f5349}
+article select {background:white; color:#201d1b; border-color:#c8b89f}
+#times {margin:22px 0; padding-top:15px; border-top:2px dashed #d1bda6; font-size:14px}
+#times b {display:inline-block; padding:5px 9px; background:#ebdcc5; margin:0 8px 6px 0; border-radius:6px; font-size:17px; font-variant-numeric:tabular-nums}
+#toggle {background:#ff825d; color:#22100c; width:100%; border:none; margin:16px 0 8px; font-weight:750}
+#toggle:hover {background:#ff9876}
+#alerts .row {border-top:1px solid #42434c; padding:12px 0}
+#alerts button {padding:6px 10px}
+@media(max-width:730px) {.layout,.filters {grid-template-columns:1fr;gap:12px}h1{margin-top:26px}article{padding:18px}}
+</style>
+<main>
+<header><strong>Suscine</strong><small>Demo local · Santiago</small></header>
+<h1>Elige tu película</h1>
+<div class="filters">
+<label>Cine<select id="cinema"></select></label>
+<label>Fecha de función<select id="day"></select></label>
+</div>
+<div class="layout">
+<section id="movies" aria-label="Películas"></section>
+<article id="ticket">
+<small id="venue"></small>
+<h2 id="title"></h2>
+<label>Idioma para la alerta<select id="language">
+<option value="">Cualquier idioma</option><option>Doblada</option><option>Subtitulada</option>
+</select></label>
+<div id="times" aria-live="polite"></div>
+<button id="toggle"></button>
+<small>Simulación en esta pestaña. Sin correos ni monitoreo. Los horarios provienen de capturas guardadas.</small>
+</article>
+</div>
+<h2>Mis alertas</h2>
+<section id="alerts" aria-live="polite"></section>
+</main>
+<script>
+const captures = /*CAPTURES*/;
+const byId = id => document.getElementById(id);
+const cinema = byId("cinema"), day = byId("day"), language = byId("language");
+const alerts = new Map();
+let selected;
+
+function dateLabel(value) {
+    return new Date(value + "T12:00:00").toLocaleDateString("es-CL", {dateStyle:"long"});
+}
+function element(tag, text) {
+    const node = document.createElement(tag);
+    node.textContent = text;
+    return node;
+}
+function options(select, values, label) {
+    const previous = select.value;
+    select.replaceChildren(...values.map(value => new Option(label(value), value)));
+    if (values.includes(previous)) select.value = previous;
+}
+function changeCinema() {
+    const dates = captures.filter(c => c.cinema === cinema.value).map(c => c.date);
+    options(day, [...new Set(dates)].sort(), dateLabel);
+    showMovies();
+}
+function showMovies() {
+    const list = captures.filter(c => c.cinema === cinema.value && c.date === day.value);
+    selected = list.find(c => c.url === selected?.url) || list[0];
+    byId("movies").replaceChildren(...list.map(movie => {
+        const button = element("button", movie.title);
+        const count = movie.times?.length;
+        button.append(element("span", count == null ? "Sin verificar" :
+            count + (count === 1 ? " función" : " funciones")));
+        button.setAttribute("aria-pressed", String(movie === selected));
+        button.onclick = () => {
+            selected = movie;
+            showMovies();
+            byId("movies").querySelector('[aria-pressed="true"]').focus();
+            if (innerWidth <= 730) byId("ticket").scrollIntoView();
+        };
+        return button;
+    }));
+    showTicket();
+}
+function key() {
+    return JSON.stringify([selected.url, selected.cinema, selected.date, language.value]);
+}
+function showTicket() {
+    byId("venue").textContent = selected.cinema + " · " + dateLabel(selected.date);
+    byId("title").textContent = selected.title;
+    const times = byId("times");
+    times.replaceChildren();
+    const rows = selected.times?.filter(row => !language.value || row[2] === language.value);
+    if (!rows) times.textContent = "No pudimos verificar los horarios.";
+    else if (!rows.length) times.textContent = "Sin funciones para esta selección.";
+    else for (const [time, format, lang] of rows) {
+        const row = document.createElement("div");
+        row.append(element("b", time), format + " · " + lang);
+        times.append(row);
+    }
+    byId("toggle").textContent = alerts.has(key()) ? "Quitar alerta" : "Avisarme de nuevas funciones";
+    const list = byId("alerts");
+    list.textContent = alerts.size ? "" : "Aún no has creado alertas.";
+    for (const [id, description] of alerts) {
+        const row = document.createElement("div");
+        row.className = "row";
+        const remove = element("button", "Quitar");
+        remove.onclick = () => { alerts.delete(id); showTicket(); };
+        row.append(element("span", description), remove);
+        list.append(row);
+    }
+}
+byId("toggle").onclick = () => {
+    if (alerts.has(key())) alerts.delete(key());
+    else alerts.set(key(), [selected.title, byId("venue").textContent,
+        language.value || "Cualquier idioma"].join(" · "));
+    showTicket();
+};
+cinema.onchange = changeCinema;
+day.onchange = showMovies;
+language.onchange = showTicket;
+options(cinema, [...new Set(captures.map(c => c.cinema))], value => value);
+changeCinema();
+</script>
+</html>
