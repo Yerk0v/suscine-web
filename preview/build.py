@@ -6,7 +6,7 @@ import sqlite3
 from pathlib import Path
 
 from suscine.diff import load_capture, screening_keys
-from suscine.server import TEMPLATE
+from suscine.server import render_page
 from suscine.storage import read_schedules
 
 
@@ -37,7 +37,7 @@ def render(records: list[dict]) -> str:
     if not records:
         raise ValueError("No movies available for the preview")
     payload = json.dumps(records, ensure_ascii=False).replace("<", "\\u003c")
-    return TEMPLATE.read_text(encoding="utf-8").replace("/*CAPTURES*/", payload)
+    return render_page(payload)
 
 
 if __name__ == "__main__":

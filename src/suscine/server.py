@@ -12,6 +12,17 @@ from suscine.storage import read_schedules
 TEMPLATE = Path(__file__).with_name("template.html")
 
 
+def render_page(payload: str = "null") -> str:
+    """Inline local assets for both the server and the offline HTML export."""
+    html = TEMPLATE.read_text(encoding="utf-8")
+    styles = TEMPLATE.with_name("styles.css").read_text(encoding="utf-8")
+    scripts = "\n".join(
+        TEMPLATE.with_name(name).read_text(encoding="utf-8") for name in ("posters.js", "viewer.js")
+    )
+    html = html.replace("/*STYLES*/", styles).replace("/*SCRIPT*/", scripts)
+    return html.replace("/*CAPTURES*/", payload)
+
+
 class ScheduleHandler(BaseHTTPRequestHandler):
     feed_summary: str | None = None
 
@@ -39,8 +50,7 @@ class ScheduleHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         path = urlsplit(self.path).path
         if path == "/":
-            html = TEMPLATE.read_text(encoding="utf-8").replace("/*CAPTURES*/", "null")
-            self.respond(200, html, "text/html")
+            self.respond(200, render_page(), "text/html")
         elif path == "/api/schedules":
             try:
                 records = read_schedules(self.database)

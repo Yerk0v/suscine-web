@@ -64,7 +64,7 @@ result is `unknown`.
 - `unknown` with `null` means the schedule could not be confirmed or read.
 
 For December 23–25, run the command once for each date and use a different
-output file. Subscription date ranges and multiple cinemas are future work.
+output file. The demo can group these dates and cinemas in one watch.
 See [IDEA.md](IDEA.md).
 
 ## Export one cinema and date from the browser
@@ -128,8 +128,14 @@ open data/preview.html
 
 Use your own filenames on a fresh checkout. The newest observation wins per
 movie, cinema and day. The page embeds local schedule data and works offline.
-Choose a cinema, date and movie, then filter by language. Try creating two
-alerts, switching cinemas and removing one alert. Reload to reset the demo.
+Search for a movie and open its portrait card. Choose one date, a range of
+2–14 days including both endpoints, or any date. Pick one or more cinemas or
+leave Todos selected. Language and format preferences apply to the schedule
+preview and the simulated watch. Open Horarios guardados for saved times
+and confirmation dates. A missing capture stays unverified.
+
+Create an alert even for a future date without a saved schedule. In Mis
+alertas, edit or remove it. Reloading the tab clears the simulation.
 No email, background collection or persistent subscription is involved.
 
 ## Notebook
