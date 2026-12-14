@@ -92,16 +92,28 @@ function openEditor(record, id = null) {
     form.elements.mode.value = watch?.mode || "one";
     start.value = watch?.from || record.date || captures.find(c => c.url === record.url)?.date || "";
     end.value = watch?.mode === "range" ? watch.to : "";
+    setFilters(watch?.cinemas || [""], watch?.language, watch?.format);
+    updateForm();
+    editor.showModal();
+}
+
+function selectedCinemas() {
+    return [...byId("venues").querySelectorAll("input:checked")].map(c => c.value).sort();
+}
+
+function setFilters(cinemas, language, format) {
     const venues = byId("venues");
     venues.replaceChildren();
     const names = new Set(captures.map(c => c.cinema));
-    for (const name of watch?.cinemas || []) names.add(name);
+    for (const name of cinemas) {
+        if (name) names.add(name);
+    }
     for (const name of ["", ...names]) {
         const label = document.createElement("label");
         const check = document.createElement("input");
         check.type = "checkbox";
         check.value = name;
-        check.checked = (watch?.cinemas || [""]).includes(name);
+        check.checked = cinemas.includes(name);
         check.onchange = () => {
             if (!check.checked) return;
             for (const other of venues.querySelectorAll("input")) {
@@ -112,17 +124,15 @@ function openEditor(record, id = null) {
         venues.append(label);
     }
     const times = captures.flatMap(c => c.times || []);
-    setOptions("language", ["Doblada", "Subtitulada", ...times.map(t => t[2])], watch?.language);
+    setOptions("language", ["Doblada", "Subtitulada", ...times.map(t => t[2])], language);
     setOptions("format", ["2D", "3D", "XD", "DBOX", "PREMIER", "INFINITY VISION",
-        ...times.map(t => t[1])], watch?.format);
-    updateForm();
-    editor.showModal();
+        ...times.map(t => t[1])], format);
 }
 
 function preferences() {
     const mode = form.elements.mode.value;
     const dates = dateWindow(mode, start.value, end.value);
-    const cinemas = [...byId("venues").querySelectorAll("input:checked")].map(c => c.value).sort();
+    const cinemas = selectedCinemas();
     if (!dates || !cinemas.length) return null;
     return {
         url: movie.url, title: movie.title, mode, ...dates, cinemas,
@@ -179,7 +189,6 @@ function updateForm() {
     if (start.value && mode === "range") {
         end.min = plusDays(start.value, 1);
         end.max = plusDays(start.value, 13);
-        if (!end.value) end.value = end.min;
     }
     const watch = preferences();
     const warning = byId("warning");
@@ -227,6 +236,9 @@ function showSaved(saved) {
     byId("saved").setAttribute("aria-pressed", String(saved));
 }
 
+form.querySelector('[value="range"]').onchange = () => {
+    if (start.value && !end.value) end.value = plusDays(start.value, 1);
+};
 start.onchange = () => {
     if (start.value && end.value <= start.value) end.value = plusDays(start.value, 1);
 };
@@ -261,7 +273,10 @@ async function refresh() {
         if (JSON.stringify(records) !== JSON.stringify(captures)) {
             captures = records;
             showMovies();
-            if (editor.open) showTimes(preferences());
+            if (editor.open) {
+                setFilters(selectedCinemas(), byId("language").value, byId("format").value);
+                showTimes(preferences());
+            }
         }
         byId("status").textContent = records.length ? "" : "Aún no hay funciones guardadas.";
     } catch {

@@ -169,6 +169,11 @@ uv run ruff check .
 uv run ruff format --check .
 ```
 
+With Google Chrome installed, run `uv run pytest -q tests/viewer_chrome.py`
+for the frontend regression tests. Playwright supplies a local test feed and
+advances the browser clock to exercise refresh and recovery without a database
+or a running server.
+
 ## Compare browser exports offline
 
 ```bash

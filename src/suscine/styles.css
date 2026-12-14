@@ -17,10 +17,11 @@ h1,h2,h3 { line-height: 1.06; letter-spacing: -.045em; margin: 0; text-wrap: bal
 h1 { font-size: clamp(34px,4vw,54px) }
 h2 { font-size: 26px; padding-right: 35px }
 input[type=search] { width: 250px; border-radius: 24px; border: 1px solid #42434c; background: #1f2028; padding: 11px 19px; color-scheme: dark }
-input::placeholder { color: #b9b7c0 }
+input[type=search]::placeholder { color: #b9b7c0 }
 #movies { display:grid; grid-template-columns:repeat(auto-fill,minmax(195px,1fr)); gap:22px }
 .poster { width:100%; position:relative; isolation:isolate; aspect-ratio:2/3; border-radius:15px; overflow:hidden; background:#292831; text-align:left; box-shadow:inset 0 0 0 1px #ffffff22; container-type:inline-size }
-.poster img { object-fit:cover }
+.poster img { object-fit:contain; background:#121318 }
+.poster b:not([hidden]) ~ img { visibility:hidden }
 .poster canvas,.poster img { position:absolute; inset:0; width:100%; height:100%; z-index:-1 }
 .poster:hover { box-shadow:0 0 0 3px #ff916c }
 .poster b { position:absolute; inset:auto 8% 7%; font:900 10cqw/1.02 system-ui; letter-spacing:-.045em; text-wrap:balance; overflow-wrap:anywhere }
@@ -43,6 +44,8 @@ legend { padding:0; margin-bottom:7px }
 .pair { gap:10px }
 .pair label,.segments label { flex:1; min-width:0 }
 #dates { margin-top:10px }
+#preferences .pair { flex-wrap:wrap }
+#preferences .pair label { flex-basis:145px }
 select,input[type=date],input[type=email] { display:block; width:100%; height:44px; background:#fffaf2; border:1px solid #d3bea3; padding:7px; border-radius:9px; margin-top:4px; font-weight:400; font-size:16px }
 #venues { display:flex; gap:7px; flex-wrap:wrap }
 #venues label { display:flex; align-items:center; gap:6px; cursor:pointer; background:#f3e4cf; padding:9px; border-radius:9px; font-weight:500 }
