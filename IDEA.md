@@ -46,7 +46,7 @@ time, request volume and schedule freshness before trying 15 minutes.
 
 Keep the current capture in memory. Between runs, retain the latest confirmed
 screening keys and observation time per scope, plus pending and delivered
-event IDs. A local SQLite transaction can save the new baseline and pending
+event IDs. A local SQLite transaction saves the new baseline and pending
 events together. Retry pending deliveries with the same event ID. A future
 Cloud Run Job would need durable state outside the container.
 
@@ -67,6 +67,14 @@ A Pub/Sub subscription belongs to a downstream consumer. If delivery moves
 to a separate worker, one consumer subscription can serve all users. Check
 delivery IDs on retries and use the same idempotency key with a sender that
 supports it. Pub/Sub message IDs alone cannot deduplicate a republished event.
+
+## Next frontend iteration
+
+The current preview shows saved schedules for one cinema and day at a time.
+Add an explicit date range and any-date choice, then multiple cinemas and a
+format filter. Let users review, edit and cancel saved watches. Indicate the
+last confirmed observation and distinguish an unknown attempt from an empty
+schedule. Keep simulated alerts clearly labeled until delivery exists.
 
 ## Extraction backlog
 

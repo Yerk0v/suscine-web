@@ -3,6 +3,7 @@
 import argparse
 import json
 import re
+import sqlite3
 import sys
 from collections.abc import Iterator
 from datetime import UTC, date, datetime
@@ -13,8 +14,9 @@ from urllib.parse import urljoin, urlsplit
 import httpx
 
 from suscine.browser import SANTIAGO, collect_schedule
-from suscine.diff import compare
+from suscine.diff import compare, load_capture, parse_capture
 from suscine.rendered import ORIGIN, Picker, rendered_screenings
+from suscine.storage import DEFAULT_DB, save_capture
 
 
 class Page(HTMLParser):
@@ -115,6 +117,20 @@ def parse_page(html: str, url: str) -> dict[str, object]:
 
 
 def main() -> int:
+    if sys.argv[1:2] == ["store"]:
+        parser = argparse.ArgumentParser(prog="suscine store", description="Save browser captures")
+        parser.add_argument("exports", nargs="+", type=Path)
+        parser.add_argument("--db", type=Path, default=DEFAULT_DB)
+        args = parser.parse_args(sys.argv[2:])
+        try:
+            captures = sorted((load_capture(path) for path in args.exports), key=lambda c: c[2])
+            for capture in captures:
+                print(json.dumps(save_capture(args.db, *capture), ensure_ascii=False))
+        except (ValueError, OSError, sqlite3.Error) as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+        return 0
+
     if sys.argv[1:2] == ["diff"]:
         parser = argparse.ArgumentParser(prog="suscine diff", description="Compare browser exports")
         parser.add_argument("before", nargs="?", type=Path, help="Earlier export, if available")
@@ -130,7 +146,7 @@ def main() -> int:
 
     parser = argparse.ArgumentParser(
         description="Export Cinemark public-page data as JSON",
-        epilog="Compare saved snapshots offline with suscine diff [BEFORE] AFTER",
+        epilog="Offline commands: suscine diff [BEFORE] AFTER, suscine store EXPORT ...",
     )
     page = parser.add_mutually_exclusive_group()
     parser.add_argument("--movie", help="Movie slug, e.g. hechizo-bienvenidos-a-hexe")
@@ -144,6 +160,7 @@ def main() -> int:
     parser.add_argument(
         "--limit", type=int, help="Check up to N movies, starting with --movie if given"
     )
+    parser.add_argument("--db", type=Path, help="Save a browser run to SQLite")
     parser.add_argument("--cinema", help="Cinema to match in the schedule")
     parser.add_argument("--date", type=date.fromisoformat, help="Selected date in YYYY-MM-DD")
     parser.add_argument(
@@ -156,6 +173,10 @@ def main() -> int:
         parser.error("--limit requires --browser and a positive number")
     if args.picker and args.movie:
         parser.error("--picker cannot be combined with --movie")
+    if args.db and not args.browser:
+        parser.error("--db requires --browser or the store command")
+    if args.db and args.output and args.db.resolve() == args.output.resolve():
+        parser.error("--db and --output must use different files")
     if args.browser:
         if not (args.cinema and args.cinema.strip()):
             parser.error("--browser requires --cinema")
@@ -177,6 +198,8 @@ def main() -> int:
             result = collect_schedule(
                 args.cinema.strip(), args.limit, args.date or today, args.movie
             )
+            if args.db:
+                result["changes"] = save_capture(args.db, *parse_capture(result))
         else:
             if args.rendered_html:
                 html = args.rendered_html.read_text(encoding="utf-8")
@@ -215,7 +238,7 @@ def main() -> int:
             print(output)
         else:
             args.output.write_text(output + "\n", encoding="utf-8")
-    except (httpx.HTTPError, ValueError, OSError) as exc:
+    except (httpx.HTTPError, ValueError, OSError, sqlite3.Error) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
     return 0
