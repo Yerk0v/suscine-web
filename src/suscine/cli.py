@@ -116,7 +116,37 @@ def parse_page(html: str, url: str) -> dict[str, object]:
     }
 
 
+def log_collection(result: dict) -> None:
+    movies = result["movies"]
+    confirmed = sum(movie["status"] in {"observed", "no_screenings"} for movie in movies)
+    count = sum(len(movie["screenings"] or []) for movie in movies)
+    outcome = "ok" if confirmed == len(movies) else "partial"
+    if not confirmed:
+        outcome = "failed"
+    summary = f"collection={outcome} confirmed={confirmed}/{len(movies)} showtimes={count}"
+    if "changes" in result:
+        changes = result["changes"]
+        summary += f" skipped={len(changes['skipped'])} events={len(changes['events'])}"
+    print(summary, file=sys.stderr)
+
+
 def main() -> int:
+    if sys.argv[1:2] == ["serve"]:
+        from suscine.server import serve
+
+        parser = argparse.ArgumentParser(prog="suscine serve", description="Local schedule viewer")
+        parser.add_argument("--db", type=Path, default=DEFAULT_DB)
+        parser.add_argument("--port", type=int, default=8000)
+        args = parser.parse_args(sys.argv[2:])
+        if not 1 <= args.port <= 65535:
+            parser.error("--port must be between 1 and 65535")
+        try:
+            serve(args.db, args.port)
+        except OSError as exc:
+            print(f"Cannot start local server: {exc}", file=sys.stderr)
+            return 1
+        return 0
+
     if sys.argv[1:2] == ["store"]:
         parser = argparse.ArgumentParser(prog="suscine store", description="Save browser captures")
         parser.add_argument("exports", nargs="+", type=Path)
@@ -146,7 +176,7 @@ def main() -> int:
 
     parser = argparse.ArgumentParser(
         description="Export Cinemark public-page data as JSON",
-        epilog="Offline commands: suscine diff [BEFORE] AFTER, suscine store EXPORT ...",
+        epilog="Commands: suscine serve, suscine diff [BEFORE] AFTER, suscine store EXPORT ...",
     )
     page = parser.add_mutually_exclusive_group()
     parser.add_argument("--movie", help="Movie slug, e.g. hechizo-bienvenidos-a-hexe")
@@ -238,6 +268,8 @@ def main() -> int:
             print(output)
         else:
             args.output.write_text(output + "\n", encoding="utf-8")
+        if args.browser:
+            log_collection(result)
     except (httpx.HTTPError, ValueError, OSError, sqlite3.Error) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1

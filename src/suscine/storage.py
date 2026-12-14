@@ -70,14 +70,17 @@ def save_capture(database: Path, cinema: str, day: date, observed: datetime, mov
 def read_schedules(database: Path) -> list[dict]:
     """Read the last confirmed result per scope for the local preview."""
     with closing(sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)) as db:
-        rows = db.execute("SELECT day, cinema, url, movie FROM schedules ORDER BY day, cinema, url")
+        rows = db.execute(
+            "SELECT day, cinema, url, observed, movie FROM schedules ORDER BY day, cinema, url"
+        )
         records = []
-        for day, cinema, url, payload in rows:
+        for day, cinema, url, observed, payload in rows:
             movie = json.loads(payload)
             keys = screening_keys(movie, cinema, date.fromisoformat(day))
             records.append(
                 {
                     "date": day,
+                    "observed_at": observed,
                     "cinema": cinema,
                     "url": url,
                     "title": movie.get("title") or url.rsplit("/", 1)[1],

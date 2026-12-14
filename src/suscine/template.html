@@ -37,6 +37,8 @@ article select {background:white; color:#201d1b; border-color:#c8b89f}
 <main>
 <header><strong>Suscine</strong><small>Demo local · Santiago</small></header>
 <h1>Elige tu película</h1>
+<p id="status" role="status"></p>
+<div id="schedule" hidden>
 <div class="filters">
 <label>Cine<select id="cinema"></select></label>
 <label>Fecha de función<select id="day"></select></label>
@@ -49,16 +51,18 @@ article select {background:white; color:#201d1b; border-color:#c8b89f}
 <label>Idioma para la alerta<select id="language">
 <option value="">Cualquier idioma</option><option>Doblada</option><option>Subtitulada</option>
 </select></label>
+<small id="confirmed"></small>
 <div id="times" aria-live="polite"></div>
 <button id="toggle"></button>
 <small>Simulación en esta pestaña. Sin correos ni monitoreo. Los horarios provienen de capturas guardadas.</small>
 </article>
 </div>
+</div>
 <h2>Mis alertas</h2>
 <section id="alerts" aria-live="polite"></section>
 </main>
 <script>
-const captures = /*CAPTURES*/;
+let captures = /*CAPTURES*/;
 const byId = id => document.getElementById(id);
 const cinema = byId("cinema"), day = byId("day"), language = byId("language");
 const alerts = new Map();
@@ -107,6 +111,10 @@ function key() {
 function showTicket() {
     byId("venue").textContent = selected.cinema + " · " + dateLabel(selected.date);
     byId("title").textContent = selected.title;
+    const observed = new Date(selected.observed_at);
+    byId("confirmed").textContent = "Última confirmación · " + observed.toLocaleString("es-CL", {
+        dateStyle: "medium", timeStyle: "short", timeZone: "America/Santiago"
+    });
     const times = byId("times");
     times.replaceChildren();
     const rows = selected.times?.filter(row => !language.value || row[2] === language.value);
@@ -138,7 +146,35 @@ byId("toggle").onclick = () => {
 cinema.onchange = changeCinema;
 day.onchange = showMovies;
 language.onchange = showTicket;
-options(cinema, [...new Set(captures.map(c => c.cinema))], value => value);
-changeCinema();
+function renderSchedules(records) {
+    captures = records;
+    byId("schedule").hidden = !captures.length;
+    if (!captures.length) return;
+    options(cinema, [...new Set(captures.map(c => c.cinema))], value => value);
+    changeCinema();
+}
+
+async function refresh() {
+    try {
+        const response = await fetch("/api/schedules", {cache: "no-store"});
+        if (!response.ok) throw new Error("Database unavailable");
+        const records = await response.json();
+        if (JSON.stringify(records) !== JSON.stringify(captures)) renderSchedules(records);
+        byId("status").textContent = records.length ? "" : "Aún no hay funciones guardadas.";
+    } catch {
+        byId("status").textContent = captures?.length
+            ? "No pudimos actualizar. Mostramos la última cartelera guardada."
+            : "No pudimos leer la base de datos local. Reintentaremos en 15 segundos.";
+    } finally {
+        setTimeout(refresh, 15000);
+    }
+}
+
+if (captures === null) {
+    byId("status").textContent = "Cargando cartelera…";
+    refresh();
+} else {
+    renderSchedules(captures);
+}
 </script>
 </html>

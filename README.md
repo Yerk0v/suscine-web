@@ -91,7 +91,33 @@ does not tell us whether a particular showing has seats, so each row's
 `availability` stays null. This path was tested with representative markup,
 and still needs a check against a real copied fragment.
 
-## Try the local interface
+## Serve the local interface
+
+After saving a browser capture with `suscine store` or `--browser --db`, run
+
+```bash
+uv run --no-sync suscine serve
+```
+
+Open [Suscine on localhost](http://127.0.0.1:8000/). Use `--port 8080` to
+choose another port or `--db PATH` to select a different SQLite file. Stop
+the local server with Ctrl+C.
+
+Each refresh logs its HTTP outcome, schedule and screening counts, and the
+latest confirmed observation across the database in UTC. A successful read
+can return older data. Look for the separate `collection=ok`, `partial` or
+`failed` summary in the browser command's terminal to check collection health.
+A skipped movie keeps its previous confirmed observation.
+
+The page requests [the schedule feed](http://127.0.0.1:8000/api/schedules)
+every 15 seconds. Each GET reads the latest confirmed schedules from SQLite
+in read-only mode. Run the collector or import another export in a second
+terminal to update that file. The selected movie shows its last confirmation
+time in Santiago. A failed read leaves the last view visible with a warning.
+Alerts are simulated in the current tab. This local development server
+binds only to 127.0.0.1 and makes no requests to Cinemark.
+
+## Build a standalone preview
 
 Build a standalone page using any saved browser exports. For example,
 
