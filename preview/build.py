@@ -6,6 +6,7 @@ import sqlite3
 from pathlib import Path
 
 from suscine.diff import load_capture, screening_keys
+from suscine.server import TEMPLATE
 from suscine.storage import read_schedules
 
 
@@ -22,6 +23,7 @@ def build(paths: list[Path]) -> str:
                 observed,
                 {
                     "date": day.isoformat(),
+                    "observed_at": observed.isoformat(),
                     "cinema": cinema,
                     "url": url,
                     "title": movie.get("title") or url.rsplit("/", 1)[1],
@@ -35,12 +37,7 @@ def render(records: list[dict]) -> str:
     if not records:
         raise ValueError("No movies available for the preview")
     payload = json.dumps(records, ensure_ascii=False).replace("<", "\\u003c")
-    return (
-        Path(__file__)
-        .with_name("template.html")
-        .read_text(encoding="utf-8")
-        .replace("/*CAPTURES*/", payload)
-    )
+    return TEMPLATE.read_text(encoding="utf-8").replace("/*CAPTURES*/", payload)
 
 
 if __name__ == "__main__":

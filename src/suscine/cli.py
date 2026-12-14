@@ -117,6 +117,22 @@ def parse_page(html: str, url: str) -> dict[str, object]:
 
 
 def main() -> int:
+    if sys.argv[1:2] == ["serve"]:
+        from suscine.server import serve
+
+        parser = argparse.ArgumentParser(prog="suscine serve", description="Local schedule viewer")
+        parser.add_argument("--db", type=Path, default=DEFAULT_DB)
+        parser.add_argument("--port", type=int, default=8000)
+        args = parser.parse_args(sys.argv[2:])
+        if not 1 <= args.port <= 65535:
+            parser.error("--port must be between 1 and 65535")
+        try:
+            serve(args.db, args.port)
+        except OSError as exc:
+            print(f"Cannot start local server: {exc}", file=sys.stderr)
+            return 1
+        return 0
+
     if sys.argv[1:2] == ["store"]:
         parser = argparse.ArgumentParser(prog="suscine store", description="Save browser captures")
         parser.add_argument("exports", nargs="+", type=Path)
@@ -146,7 +162,7 @@ def main() -> int:
 
     parser = argparse.ArgumentParser(
         description="Export Cinemark public-page data as JSON",
-        epilog="Offline commands: suscine diff [BEFORE] AFTER, suscine store EXPORT ...",
+        epilog="Commands: suscine serve, suscine diff [BEFORE] AFTER, suscine store EXPORT ...",
     )
     page = parser.add_mutually_exclusive_group()
     parser.add_argument("--movie", help="Movie slug, e.g. hechizo-bienvenidos-a-hexe")
