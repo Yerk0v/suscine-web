@@ -201,3 +201,7 @@ mode and embeds the results into a static file. Alerts still live in the tab.
 No server is needed locally. For a later deployment, one HTTP service can
 serve both the interface and API while a separate scheduled job checks
 cinemas. Both would need a shared durable store.
+
+## Contributing
+
+Use [Conventional Commits 1.0.0](https://www.conventionalcommits.org/en/v1.0.0/) for new commits and PR titles. See the [repository workflow](AGENTS.md) for examples, local checks and owner review.
