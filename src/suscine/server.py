@@ -13,9 +13,19 @@ TEMPLATE = Path(__file__).with_name("template.html")
 
 
 class ScheduleHandler(BaseHTTPRequestHandler):
+    feed_summary: str | None = None
+
     def __init__(self, *args, database: Path, **kwargs):
         self.database = database
         super().__init__(*args, **kwargs)
+
+    def log_request(self, code="-", size="-") -> None:
+        if self.feed_summary:
+            outcome = "ok" if code == 200 else "failed"
+            self.log_message("schedule_refresh=%s http=%s %s", outcome, code, self.feed_summary)
+            self.feed_summary = None
+        else:
+            super().log_request(code, size)
 
     def respond(self, status: int, body: str, content_type: str) -> None:
         data = body.encode("utf-8")
@@ -34,9 +44,13 @@ class ScheduleHandler(BaseHTTPRequestHandler):
         elif path == "/api/schedules":
             try:
                 records = read_schedules(self.database)
-            except (sqlite3.Error, ValueError, OSError):
+            except (sqlite3.Error, ValueError, OSError) as error:
+                self.feed_summary = f"error={type(error).__name__}"
                 self.respond(503, '{"error":"Schedule database unavailable"}', "application/json")
                 return
+            count = sum(len(record["times"] or []) for record in records)
+            latest = max((record["observed_at"] for record in records), default="none")
+            self.feed_summary = f"schedules={len(records)} showtimes={count} latest={latest}"
             self.respond(200, json.dumps(records, ensure_ascii=False), "application/json")
         else:
             self.send_error(404)

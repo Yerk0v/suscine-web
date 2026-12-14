@@ -116,6 +116,20 @@ def parse_page(html: str, url: str) -> dict[str, object]:
     }
 
 
+def log_collection(result: dict) -> None:
+    movies = result["movies"]
+    confirmed = sum(movie["status"] in {"observed", "no_screenings"} for movie in movies)
+    count = sum(len(movie["screenings"] or []) for movie in movies)
+    outcome = "ok" if confirmed == len(movies) else "partial"
+    if not confirmed:
+        outcome = "failed"
+    summary = f"collection={outcome} confirmed={confirmed}/{len(movies)} showtimes={count}"
+    if "changes" in result:
+        changes = result["changes"]
+        summary += f" skipped={len(changes['skipped'])} events={len(changes['events'])}"
+    print(summary, file=sys.stderr)
+
+
 def main() -> int:
     if sys.argv[1:2] == ["serve"]:
         from suscine.server import serve
@@ -254,6 +268,8 @@ def main() -> int:
             print(output)
         else:
             args.output.write_text(output + "\n", encoding="utf-8")
+        if args.browser:
+            log_collection(result)
     except (httpx.HTTPError, ValueError, OSError, sqlite3.Error) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1

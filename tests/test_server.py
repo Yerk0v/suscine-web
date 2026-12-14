@@ -70,3 +70,22 @@ def test_schedule_feed_follows_confirmed_writes(tmp_path: Path):
     assert record["times"] == [["18:00", "2D", "Doblada"]]
     assert record["observed_at"] == "2026-12-13T16:00:00+00:00"
     assert record["title"] == "Película"
+
+
+def test_refresh_logs_one_line_per_read(tmp_path, capsys):
+    database = tmp_path / "test.db"
+    request(database, "/api/schedules")
+    failure = capsys.readouterr().err.splitlines()
+    assert len(failure) == 1
+    assert "schedule_refresh=failed http=503 error=OperationalError" in failure[0]
+    capture = {
+        "source_kind": "browser",
+        "capture_scope": {"cinema": "Test", "date": "2026-12-14"},
+        "observed_at": "2026-12-14T03:07:44Z",
+        "movies": [],
+    }
+    save_capture(database, *parse_capture(capture))
+    request(database, "/api/schedules")
+    success = capsys.readouterr().err.splitlines()
+    assert len(success) == 1
+    assert "schedule_refresh=ok http=200 schedules=0 showtimes=0 latest=none" in success[0]

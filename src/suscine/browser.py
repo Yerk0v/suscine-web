@@ -119,8 +119,11 @@ def select_date(page, day: date, cinema: str):
     if day < today:
         raise ValueError("The requested day has passed in Santiago")
     tabs = page.locator(DATE_TAB)
-    label = "HOY" if day == today else f"{day.day:02d}/{MONTHS[day.month - 1]}"
-    target = tabs.filter(has=page.get_by_text(label, exact=True))
+    # Around midnight Cinemark can display today's weekday and date instead of HOY.
+    label = rf"(?<!\d)0?{day.day}/{MONTHS[day.month - 1]}\b"
+    if day == today:
+        label += r"|^\s*HOY\s*$"
+    target = tabs.filter(has_text=re.compile(label, re.IGNORECASE))
 
     with movie_step(page, f"find {day} on the movie page"):
         target.wait_for(state="visible")

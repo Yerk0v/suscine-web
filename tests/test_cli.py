@@ -180,6 +180,8 @@ def test_browser_batch_passes_cinema_and_limit_to_collector(monkeypatch, capsys)
         ],
     )
     assert main() == 0
-    movies = json.loads(capsys.readouterr().out)["movies"]
+    output = capsys.readouterr()
+    assert "collection=partial confirmed=1/2 showtimes=1" in output.err
+    movies = json.loads(output.out)["movies"]
     assert [movie["title"] for movie in movies] == ["First", "Second"]
     assert movies[1]["screenings"] is None

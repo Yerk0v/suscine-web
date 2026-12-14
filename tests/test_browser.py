@@ -235,3 +235,22 @@ def test_grouped_times_and_duplicate_hours_across_formats():
         assert result["screenings"] is None
         assert result["visible_cards"] == len(visible)
         assert result["parsed_rows"] == 3
+
+
+def test_midnight_calendar_accepts_explicit_today_and_hoy(monkeypatch):
+    clock = MagicMock()
+    clock.now.return_value.date.return_value = date(2026, 12, 14)
+    monkeypatch.setattr("suscine.browser.datetime", clock)
+    page = MagicMock()
+    tabs = page.locator.return_value
+    tabs.and_.return_value.count.return_value = 1
+    select_date(page, date(2026, 12, 14), CINEMA)
+    today = tabs.filter.call_args.kwargs["has_text"]
+    assert today.search("HOY")
+    assert today.search("LUN 14/DIC")
+    assert today.search("LUN14/DIC")
+    assert not today.search("MAR 15/DIC")
+    select_date(page, date(2026, 12, 15), CINEMA)
+    tomorrow = tabs.filter.call_args.kwargs["has_text"]
+    assert tomorrow.search("MAR 15/DIC")
+    assert not tomorrow.search("HOY")

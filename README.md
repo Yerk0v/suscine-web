@@ -103,6 +103,12 @@ Open [Suscine on localhost](http://127.0.0.1:8000/). Use `--port 8080` to
 choose another port or `--db PATH` to select a different SQLite file. Stop
 the local server with Ctrl+C.
 
+Each refresh logs its HTTP outcome, schedule and screening counts, and the
+latest confirmed observation across the database in UTC. A successful read
+can return older data. Look for the separate `collection=ok`, `partial` or
+`failed` summary in the browser command's terminal to check collection health.
+A skipped movie keeps its previous confirmed observation.
+
 The page requests [the schedule feed](http://127.0.0.1:8000/api/schedules)
 every 15 seconds. Each GET reads the latest confirmed schedules from SQLite
 in read-only mode. Run the collector or import another export in a second
