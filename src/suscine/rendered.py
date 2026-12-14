@@ -4,9 +4,41 @@ import re
 from dataclasses import dataclass, field
 from datetime import date
 from html.parser import HTMLParser
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import parse_qs, urljoin, urlsplit
 
 ORIGIN = "https://www.cinemark.cl"
+
+
+def poster_url(value: object) -> str | None:
+    """Accept only Cinemark poster files or their same-site Next.js image URLs."""
+    if not isinstance(value, str):
+        return None
+    try:
+        url = urlsplit(urljoin(ORIGIN, value))
+    except ValueError:
+        return None
+    if url.scheme != "https" or url.fragment:
+        return None
+    source = url.geturl()
+    if url.netloc == "www.cinemark.cl" and url.path == "/_next/image":
+        params = parse_qs(url.query, keep_blank_values=True)
+        if set(params) != {"url", "w", "q"} or any(len(v) != 1 for v in params.values()):
+            return None
+        if not params["w"][0].isdigit() or not params["q"][0].isdigit():
+            return None
+        source = params["url"][0]
+    if re.fullmatch(r"https://cdn\.cinemark\.cl/content/posters/HO[0-9]+\.jpe?g", source):
+        return url.geturl()
+    return None
+
+
+def card_poster(attrs: dict[str, str | None]) -> str | None:
+    candidates = (attrs.get("srcset") or "").split(",")
+    for candidate in candidates:
+        parts = candidate.split()
+        if parts and (image := poster_url(parts[0])):
+            return image
+    return poster_url(attrs.get("src"))
 
 
 class Picker(HTMLParser):
@@ -16,6 +48,7 @@ class Picker(HTMLParser):
         super().__init__()
         self.movies: list[dict[str, object]] = []
         self._url: str | None = None
+        self._poster: str | None = None
         self._text: list[str] = []
         self._title: list[str] = []
         self._in_heading = False
@@ -23,6 +56,7 @@ class Picker(HTMLParser):
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag == "a":
             self._url = None
+            self._poster = None
             href = dict(attrs).get("href")
             if href:
                 try:
@@ -37,6 +71,8 @@ class Picker(HTMLParser):
                     self._url = ORIGIN + url.path.rstrip("/")
                     self._text, self._title = [], []
                     self._in_heading = False
+        elif self._url and tag == "img" and not self._poster:
+            self._poster = card_poster(dict(attrs))
         elif self._url and tag in ("h2", "h3", "h4", "h5", "h6"):
             self._in_heading = True
 
@@ -58,7 +94,10 @@ class Picker(HTMLParser):
                 hours, minute_part = duration.groups()
                 minutes = int(hours or 0) * 60 + int(minute_part or 0)
             if title and not any(movie["url"] == self._url for movie in self.movies):
-                self.movies.append({"title": title, "url": self._url, "duration_minutes": minutes})
+                movie = {"title": title, "url": self._url, "duration_minutes": minutes}
+                if self._poster:
+                    movie["poster_url"] = self._poster
+                self.movies.append(movie)
             self._url = None
 
 

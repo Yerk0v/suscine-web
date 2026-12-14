@@ -40,6 +40,10 @@ function showMovies() {
     const query = normalize(byId("search").value.trim());
     const grid = byId("movies");
     grid.replaceChildren();
+    const posters = new Map();
+    for (const record of captures || []) {
+        if (record.poster_url) posters.set(record.url, record.poster_url);
+    }
     const seen = new Set();
     for (const record of captures || []) {
         if (seen.has(record.url) || !normalize(record.title).includes(query)) continue;
@@ -54,6 +58,16 @@ function showMovies() {
         const mark = element("span", watched ? "✓" : "+");
         if (watched) mark.className = "watching";
         button.append(posterArt(record.url), heading, mark);
+        if (posters.has(record.url)) {
+            const image = document.createElement("img");
+            image.alt = "";
+            image.loading = "lazy";
+            image.referrerPolicy = "no-referrer";
+            image.onload = () => { heading.hidden = true; };
+            image.onerror = () => image.remove();
+            image.src = posters.get(record.url);
+            button.append(image);
+        }
         button.onclick = () => openEditor(record);
         grid.append(button);
     }
@@ -72,6 +86,7 @@ function openEditor(record, id = null) {
     editing = id;
     const watch = alerts.get(id);
     byId("title").textContent = record.title;
+    byId("email").value = watch?.email || "";
     byId("save").textContent = watch ? "Guardar cambios" : "Crear alerta";
     byId("schedule").open = false;
     form.elements.mode.value = watch?.mode || "one";
@@ -111,7 +126,8 @@ function preferences() {
     if (!dates || !cinemas.length) return null;
     return {
         url: movie.url, title: movie.title, mode, ...dates, cinemas,
-        language: byId("language").value, format: byId("format").value
+        language: byId("language").value, format: byId("format").value,
+        email: byId("email").value.trim()
     };
 }
 
@@ -190,6 +206,7 @@ function showAlerts() {
         card.append(element("h3", watch.title), element("div", period),
             element("div", watch.cinemas.join(", ") || "Todos los cines"),
             element("small", [watch.language || "Cualquier idioma", watch.format || "Cualquier formato"].join(" · ")));
+        if (watch.email) card.append(element("small", watch.email));
         const actions = document.createElement("div");
         actions.className = "pair";
         const edit = element("button", "Editar");

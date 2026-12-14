@@ -80,3 +80,19 @@ def test_store_and_browser_share_state(tmp_path, monkeypatch, capsys):
     result = json.loads(capsys.readouterr().out)
     assert result["changes"]["events"][0]["local_time"] == "18:00"
     assert len(read_schedules(database)[0]["times"]) == 2
+
+
+def test_poster_metadata_survives_refresh_without_new_events(tmp_path):
+    database = tmp_path / "test.db"
+    old = snapshot(12, "19:00")
+    save_capture(database, *parse_capture(old))
+    assert read_schedules(database)[0]["poster_url"] is None
+    url = "https://cdn.cinemark.cl/content/posters/HO123.jpg"
+    newer = snapshot(13, "19:00")
+    newer["movies"][0]["poster_url"] = url
+    (tmp_path / "picker.json").write_text(json.dumps(newer))
+    assert read_schedules(database)[0]["poster_url"] == url
+    assert save_capture(database, *parse_capture(newer))["events"] == []
+    (tmp_path / "picker.json").write_text("invalid")
+    save_capture(database, *parse_capture(snapshot(14, "19:00")))
+    assert read_schedules(database)[0]["poster_url"] == url

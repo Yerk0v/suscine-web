@@ -117,6 +117,17 @@ time in Santiago. A failed read leaves the last view visible with a warning.
 Alerts are simulated in the current tab. This local development server
 binds only to 127.0.0.1 and makes no requests to Cinemark.
 
+### Movie posters and email preview
+
+Browser captures can include a poster URL from the matching movie card.
+For older schedules, use `uv run suscine --picker --output data/picker.json`
+to refresh the optional catalog beside the SQLite database. The viewer uses
+the movie URL to match posters. Both previews load available poster links
+directly in the browser and fall back to generated artwork offline or on error.
+
+The optional email field uses browser validation. Its value lives with the
+simulated alert in the current tab and disappears on reload.
+
 ## Build a standalone preview
 
 Build a standalone page using any saved browser exports. For example,
