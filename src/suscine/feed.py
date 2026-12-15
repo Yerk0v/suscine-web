@@ -14,6 +14,7 @@ from pydantic import (
     model_validator,
 )
 
+from suscine.cinepolis import POSTER
 from suscine.storage import read_schedules
 
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
@@ -40,6 +41,7 @@ class Screening(BaseModel):
 class Movie(BaseModel):
     slug: Slug
     title: Text
+    poster_url: Annotated[str, Field(pattern=rf"^{POSTER.pattern}$")] | None = None
     status: Literal["observed"]
     screenings: list[Screening] = Field(min_length=1)
 
@@ -96,6 +98,7 @@ def read_feed(database: Path, exports: list[Path]) -> list[dict]:
                 date=scope.date,
                 observed_at=capture.observed_at,
                 title=movie.title,
+                poster_url=movie.poster_url,
                 # A stable movie key across cinemas, not a booking link.
                 url=f"https://cinepolis.com/cl#{movie.slug}",
                 times=[(r.local_time, r.format, r.language) for r in movie.screenings],

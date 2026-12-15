@@ -12,6 +12,10 @@ HOME = "https://cinepolis.com/cl"
 DATES = ".mf-schedules-date-item"
 ACTIVE = DATES + '[class~="mf-schedules-sm:bg-light-blue"]'
 CARD = ".mf-locations-movie-card-horizontal"
+POSTER = re.compile(
+    r"https://pimcore-content\.cinepolis\.com/assets/Chile/Tickets/Movies/"
+    r"[A-Za-z0-9_-]+/Es/[A-Za-z0-9_-]+\.(?:jpg|jpeg|png|webp)"
+)
 
 # Take one snapshot so a rerender cannot mix groups from different days.
 # The card's category4 describes only one session. Read each time's own badges.
@@ -24,6 +28,7 @@ SNAPSHOT = """list => {
             slug: card.dataset.id,
             title: card.querySelector('h2')?.innerText.trim(),
             stamp: card.dataset.item_category2,
+            images: [...card.querySelectorAll('img[src*="/Tickets/Movies/"]')].map(img => img.src),
             groups: [...card.querySelectorAll('.mf-schedules-schedule-section > div')]
                 .filter(visible).map(group => ({
                     cinema: group.parentElement.parentElement.id,
@@ -80,9 +85,12 @@ def parse_movies(snapshot: dict, cinema: str, cinema_id: str, day: date) -> list
                 )
         if not rows:
             raise ValueError(f"No verified showtimes for {slug}")
-        movies.append(
-            {"slug": slug, "title": card["title"], "status": "observed", "screenings": rows}
-        )
+        movie = {"slug": slug, "title": card["title"], "status": "observed", "screenings": rows}
+        for image in card.get("images", []):
+            if POSTER.fullmatch(image):
+                movie["poster_url"] = image
+                break
+        movies.append(movie)
     visible = re.findall(r"(?m)^\s*(\d{1,2}:\d{2})\s*$", snapshot["text"])
     if not hours or hours != visible:
         raise ValueError(f"Cannot reconcile {len(hours)} parsed times with {len(visible)} visible")

@@ -23,6 +23,8 @@ PAGE = """
   <div id="movies-list-content">
     <div class="mf-locations-movie-card-horizontal" data-id="test"
          data-item_category2="2026-12-15T19:00:00" data-item_category4="2D">
+      <img src="https://example.org/Tickets/Movies/icon.jpg">
+      <img src="https://pimcore-content.cinepolis.com/assets/Chile/Tickets/Movies/Test/Es/720.jpg">
       <h2>Example</h2>
       <div id="north">
         <div class="mf-schedules-schedule-section">
@@ -63,9 +65,13 @@ def test_cinema_selection_and_date_refresh():
         browser = playwright.chromium.launch(channel="chrome")
         page = browser.new_page()
         page.set_default_timeout(3000)
+        page.route("**/*", lambda route: route.abort())
         page.route(HOME, lambda route: route.fulfill(content_type="text/html", body=PAGE))
         result = read_schedule(page, "Norte", date(2026, 12, 16))
         assert result["capture_scope"]["cinema_id"] == "north"
+        assert result["movies"][0]["poster_url"] == (
+            "https://pimcore-content.cinepolis.com/assets/Chile/Tickets/Movies/Test/Es/720.jpg"
+        )
         (row,) = result["movies"][0]["screenings"]
         assert row["local_time"] == "00:00"
         assert row["format"] == "4DX + 3D"
