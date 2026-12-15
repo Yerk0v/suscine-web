@@ -29,14 +29,15 @@
   </section>
   <section id="watches" hidden>
     <h1>Mis alertas</h1>
-    <p class="muted">Simulación en esta pestaña · Sin envío de correos</p>
+    <p class="muted" id="alertInfo">Vista previa · Las alertas se borran al recargar.</p>
+    <p role="status" id="notice"></p>
     <div id="alerts"></div>
   </section>
 </main>
 <dialog id="help" aria-labelledby="helpTitle">
   <form method="dialog">
     <h2 id="helpTitle">Demo local</h2>
-    <p>Horarios guardados en hora de Santiago. Las alertas se borran al recargar. No se envían correos.</p>
+    <p>Horarios guardados en hora de Santiago. El correo es obligatorio. En esta versión local todavía no se envían correos.</p>
     <button class="primary">Entendido</button>
   </form>
 </dialog>
@@ -59,14 +60,20 @@
     </fieldset>
     <fieldset>
       <legend>Cines</legend>
-      <div id="venues"></div>
+      <details id="picker">
+        <summary id="venueSummary">Todos los cines</summary>
+        <input type="search" id="venueSearch" placeholder="Buscar cine" aria-label="Buscar cine">
+        <div id="venues"></div>
+        <small id="noVenues" hidden>Sin coincidencias.</small>
+        <button id="done" type="button">Listo</button>
+      </details>
     </fieldset>
     <div class="pair">
       <label>Idioma<select id="language"></select></label>
       <label>Formato<select id="format"></select></label>
     </div>
-    <label>Correo electrónico (opcional)
-      <input id="email" type="email" placeholder="tu@ejemplo.cl" autocomplete="email">
+    <label>Correo electrónico
+      <input id="email" type="email" required maxlength="254" placeholder="tu@ejemplo.cl" autocomplete="email">
     </label>
     <details id="schedule">
       <summary>Horarios guardados</summary>
@@ -74,7 +81,7 @@
     </details>
     <p id="warning" role="alert"></p>
     <button id="save" class="primary">Crear alerta</button>
-    <small>Simulación local · Sin envío de correos</small>
+    <small>Versión local · Aún no enviamos correos</small>
   </form>
 </dialog>
 <script>

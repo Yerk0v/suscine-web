@@ -49,8 +49,19 @@ legend { padding:0; margin-bottom:7px }
 #preferences .pair { flex-wrap:wrap }
 #preferences .pair label { flex-basis:145px }
 select,input[type=date],input[type=email] { display:block; width:100%; height:44px; background:#fffaf2; border:1px solid #d3bea3; padding:7px; border-radius:9px; margin-top:4px; font-weight:400; font-size:16px }
-#venues { display:flex; gap:7px; flex-wrap:wrap }
-#venues label { display:flex; align-items:center; gap:6px; cursor:pointer; background:#f3e4cf; padding:9px; border-radius:9px; font-weight:500 }
+#picker { padding:0; border:1px solid #d3bea3; background:#fffaf2; border-radius:10px; overflow:hidden }
+#venueSummary { padding:11px; font-weight:500; overflow-wrap:anywhere }
+#venueSearch { width:calc(100% - 16px); margin:0 8px 6px; padding:8px 12px; font-size:16px; background:white; border-color:#d3bea3; color-scheme:light }
+#venueSearch::placeholder { color:#675948 }
+#venues { display:grid; max-height:min(30dvh,215px); overflow:auto; overscroll-behavior:contain; padding:4px 9px }
+#venues label:has(:checked) { background:#ffe0c7 }
+#venues input { flex-shrink:0 }
+#done { padding:10px; width:100%; font-weight:700; color:#8e381b; border-top:1px solid #eadcca }
+#noVenues { padding:0 12px 10px }
+#notice { color:#ffaf94 }
+.watch .link { text-decoration:underline; font-size:14px }
+.watch .pair { flex-wrap:wrap }
+#venues label { display:flex; align-items:center; gap:6px; cursor:pointer; padding:10px 8px; border-radius:9px; font-weight:500 }
 input[type=checkbox] { accent-color:#201d1b; margin:0; width:16px; height:16px }
 details { border-top:2px dashed #dac5a9; padding-top:14px }
 summary { cursor:pointer }

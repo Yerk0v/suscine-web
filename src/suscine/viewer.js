@@ -4,11 +4,17 @@ const start = byId("start");
 const end = byId("end");
 const editor = byId("editor");
 const alerts = new Map();
+const live = captures === null;
+const picker = byId("picker");
+const venueSearch = byId("venueSearch");
+const notice = byId("notice");
+const storagePrefix = "suscine.alert.";
 const chainNames = {cinemark: "Cinemark", cinepolis: "Cinépolis"};
 let chain = "";
 let movie;
 let editing;
 let nextId = 1;
+let etag;
 
 function element(tag, text) {
     const node = document.createElement(tag);
@@ -110,8 +116,10 @@ function openEditor(record, id = null) {
     byId("email").value = watch?.email || "";
     byId("save").textContent = watch ? "Guardar cambios" : "Crear alerta";
     byId("schedule").open = false;
+    picker.open = false;
+    venueSearch.value = "";
     form.elements.mode.value = watch?.mode || "one";
-    start.value = watch?.from || record.date || captures.find(c => c.url === record.url)?.date || "";
+    start.value = watch?.from || record.date || captures?.find(c => c.url === record.url)?.date || "";
     end.value = watch?.mode === "range" ? watch.to : "";
     setFilters(watch?.cinemas || [""], watch?.language, watch?.format);
     updateForm();
@@ -123,8 +131,43 @@ function selectedCinemas() {
 }
 
 function chainRecords() {
-    return captures.filter(c => c.chain === movie.chain);
+    return (captures || []).filter(c => c.chain === movie.chain);
 }
+
+function filterVenues() {
+    const query = normalize(venueSearch.value.trim());
+    let matches = 0;
+    for (const label of byId("venues").children) {
+        label.hidden = !normalize(label.textContent).includes(query);
+        if (!label.hidden) matches++;
+    }
+    byId("noVenues").hidden = matches > 0;
+}
+
+venueSearch.oninput = filterVenues;
+venueSearch.onkeydown = event => {
+    if (event.key === "Enter") {
+        event.preventDefault();
+        byId("venues").querySelector("label:not([hidden]) input")?.click();
+    }
+};
+byId("done").onclick = () => {
+    picker.open = false;
+    byId("venueSummary").focus();
+};
+picker.ontoggle = () => {
+    if (!picker.open) {
+        venueSearch.value = "";
+        filterVenues();
+    }
+};
+editor.oncancel = event => {
+    if (form.inert) event.preventDefault();
+    if (picker.open) {
+        event.preventDefault();
+        byId("done").click();
+    }
+};
 
 function setFilters(cinemas, language, format) {
     const venues = byId("venues");
@@ -133,7 +176,7 @@ function setFilters(cinemas, language, format) {
     for (const name of cinemas) {
         if (name) names.add(name);
     }
-    for (const name of ["", ...names]) {
+    for (const name of ["", ...[...names].sort((a,b) => a.localeCompare(b, "es"))]) {
         const label = document.createElement("label");
         const check = document.createElement("input");
         check.type = "checkbox";
@@ -148,6 +191,7 @@ function setFilters(cinemas, language, format) {
         label.append(check, name || "Todos");
         venues.append(label);
     }
+    filterVenues();
     const times = chainRecords().flatMap(c => c.times || []);
     if (movie.chain === "cinepolis") {
         setOptions("language", times.map(t => t[2]), language);
@@ -181,7 +225,7 @@ function showTimes(watch) {
     const times = byId("times");
     times.replaceChildren();
     if (!watch) return;
-    const records = captures.filter(c => matches(c, watch));
+    const records = (captures || []).filter(c => matches(c, watch));
     const cinemas = watch.cinemas.includes("") ? new Set(chainRecords().map(c => c.cinema)) : new Set(watch.cinemas);
     const dayCount = watch.from
         ? 1 + (Date.parse(watch.to) - Date.parse(watch.from)) / 86400000
@@ -221,18 +265,71 @@ function updateForm() {
         end.max = plusDays(start.value, 13);
     }
     const watch = preferences();
+    const selected = selectedCinemas();
+    byId("venueSummary").textContent = selected.includes("") ? "Todos los cines"
+        : selected.length > 1 ? selected.length + " cines seleccionados"
+        : selected[0] || "Selecciona un cine";
     const warning = byId("warning");
     warning.textContent = "";
-    if (!byId("venues").querySelector("input:checked")) {
+    if (!selected.length) {
         warning.textContent = "Selecciona al menos un cine.";
     } else if (!watch) {
         warning.textContent = mode === "range" ? "Elige de 2 a 14 días." : "Elige un día.";
     }
     byId("save").disabled = !watch;
-    showTimes(watch);
+    if (byId("schedule").open) showTimes(watch);
 }
 
-function showAlerts() {
+async function subscription(method, token, watch) {
+    const headers = {};
+    if (token) headers["X-Subscription-Token"] = token;
+    if (watch) headers["Content-Type"] = "application/json";
+    const response = await fetch("/subscriptions", {
+        method, headers, body: JSON.stringify(watch), cache: "no-store"
+    });
+    if (response.status === 404) return null;
+    if (response.status === 409) throw new Error("Ya existe una alerta con estos datos.");
+    if (response.status === 422) throw new Error("Revisa el correo y las preferencias.");
+    if (!response.ok) throw new Error("No pudimos guardar los cambios. Inténtalo de nuevo.");
+    return response.json();
+}
+
+function forget(token) {
+    alerts.delete(token);
+    if (live) localStorage.removeItem(storagePrefix + token);
+}
+
+async function restoreAlerts() {
+    const linked = location.hash.slice(1).match(/^alerta=([A-Za-z0-9_-]{43})$/)?.[1];
+    if (linked) {
+        history.replaceState(null, "", location.pathname);
+        showSaved(true);
+    }
+    const tokens = new Set(Object.keys(localStorage)
+        .filter(key => key.startsWith(storagePrefix)).map(key => key.slice(storagePrefix.length)));
+    if (linked) {
+        tokens.add(linked);
+        notice.textContent = "Tu enlace privado corresponde a la primera alerta.";
+    }
+    for (const token of tokens) {
+        try {
+            const watch = await subscription("GET", token);
+            if (watch) {
+                alerts.set(token, watch);
+                localStorage.setItem(storagePrefix + token, "1");
+            } else {
+                forget(token);
+                if (token === linked) notice.textContent = "Esta alerta ya no está disponible.";
+            }
+        } catch {
+            notice.textContent = "No pudimos cargar tus alertas. Vuelve a intentarlo.";
+        }
+    }
+    showAlerts(linked);
+    if (captures && tokens.size) showMovies();
+}
+
+function showAlerts(linked) {
     const list = byId("alerts");
     list.replaceChildren();
     byId("count").textContent = alerts.size || "";
@@ -253,11 +350,37 @@ function showAlerts() {
         const edit = element("button", "Editar");
         edit.className = "primary";
         edit.onclick = () => openEditor(watch, id);
-        const remove = element("button", "Quitar");
-        remove.onclick = () => { alerts.delete(id); showAlerts(); showMovies(); };
+        const remove = element("button", "Cancelar alerta");
+        remove.onclick = async () => {
+            remove.disabled = true;
+            try {
+                if (live) await subscription("DELETE", id);
+                forget(id);
+                notice.textContent = "Alerta cancelada.";
+                showAlerts();
+                showMovies();
+            } catch {
+                notice.textContent = "No pudimos cancelar la alerta. Inténtalo de nuevo.";
+                remove.disabled = false;
+            }
+        };
         actions.append(edit, remove);
         card.append(actions);
-        list.append(card);
+        if (live) {
+            const link = element("button", "Copiar enlace privado");
+            link.className = "link";
+            link.onclick = async () => {
+                try {
+                    await navigator.clipboard.writeText(location.origin + "/#alerta=" + id);
+                    notice.textContent = "Enlace copiado. Guárdalo para editar o cancelar esta alerta.";
+                } catch {
+                    notice.textContent = "Permite el acceso al portapapeles para copiar el enlace.";
+                }
+            };
+            card.append(link);
+        }
+        if (linked === id) list.prepend(card);
+        else list.append(card);
     }
 }
 
@@ -274,8 +397,11 @@ form.querySelector('[value="range"]').onchange = () => {
 start.onchange = () => {
     if (start.value && end.value <= start.value) end.value = plusDays(start.value, 1);
 };
+byId("schedule").ontoggle = () => {
+    if (byId("schedule").open) showTimes(preferences());
+};
 form.onchange = updateForm;
-form.onsubmit = event => {
+form.onsubmit = async event => {
     event.preventDefault();
     const watch = preferences();
     if (!watch) return;
@@ -285,7 +411,37 @@ form.onsubmit = event => {
             return;
         }
     }
-    alerts.set(editing ?? nextId++, watch);
+    if (live) {
+        if (form.inert) return;
+        try {
+            localStorage.setItem("suscine.check", "1");
+            localStorage.removeItem("suscine.check");
+        } catch {
+            byId("warning").textContent = "Permite el almacenamiento local para guardar tu alerta.";
+            return;
+        }
+        form.inert = true;
+        byId("save").disabled = true;
+        try {
+            const result = await subscription(editing ? "PUT" : "POST", editing, watch);
+            if (!result) {
+                forget(editing);
+                notice.textContent = "Esta alerta ya no está disponible.";
+            } else {
+                alerts.set(result.token, result.watch);
+                localStorage.setItem(storagePrefix + result.token, "1");
+                notice.textContent = editing ? "Cambios guardados." : "Alerta guardada.";
+            }
+        } catch (error) {
+            byId("warning").textContent = error.message;
+            return;
+        } finally {
+            form.inert = false;
+            byId("save").disabled = false;
+        }
+    } else {
+        alerts.set(editing ?? nextId++, watch);
+    }
     editor.close();
     showAlerts();
     showMovies();
@@ -304,15 +460,21 @@ byId("saved").onclick = () => showSaved(true);
 
 async function refresh() {
     try {
-        const response = await fetch("/cartelera.json", {cache: "no-store"});
+        const headers = etag ? {"If-None-Match": etag} : {};
+        const response = await fetch("/cartelera.json", {cache: "no-store", headers});
+        if (response.status === 304) {
+            byId("status").textContent = captures.length ? "" : "Aún no hay funciones guardadas.";
+            return;
+        }
         if (!response.ok) throw new Error("Database unavailable");
         const records = await response.json();
+        etag = response.headers.get("ETag");
         if (JSON.stringify(records) !== JSON.stringify(captures)) {
             captures = records;
             showMovies();
             if (editor.open) {
                 setFilters(selectedCinemas(), byId("language").value, byId("format").value);
-                showTimes(preferences());
+                if (byId("schedule").open) showTimes(preferences());
             }
         }
         byId("status").textContent = records.length ? "" : "Aún no hay funciones guardadas.";
@@ -326,7 +488,16 @@ async function refresh() {
 }
 
 showAlerts();
-if (captures === null) {
+if (live) {
+    byId("alertInfo").textContent = "Alertas de este navegador. Guarda tu enlace privado para gestionar la alerta desde otro navegador. Aún no enviamos correos.";
+    restoreAlerts().catch(() => { notice.textContent = "No se pudo acceder al almacenamiento local."; });
+    window.addEventListener("hashchange", restoreAlerts);
+    window.addEventListener("storage", event => {
+        if (event.key?.startsWith(storagePrefix)) {
+            if (!event.newValue) alerts.delete(event.key.slice(storagePrefix.length));
+            restoreAlerts();
+        }
+    });
     byId("status").textContent = "Cargando cartelera…";
     refresh();
 } else {

@@ -1,9 +1,11 @@
 """Run explicitly with uv run pytest -q tests/viewer_chrome.py on a Chrome host."""
 
+from threading import Thread
+
 import pytest
 from playwright.sync_api import expect, sync_playwright
 
-from suscine.server import render_page
+from suscine.server import local_server
 
 MOVIE = {
     "chain": "cinemark",
@@ -17,17 +19,26 @@ MOVIE = {
 
 
 @pytest.fixture
-def page():
+def viewer(tmp_path):
+    with local_server(tmp_path / "test.db", 0, None, []) as server:
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}/"
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+@pytest.fixture
+def page(viewer):
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(channel="chrome")
         page = browser.new_page(viewport={"width": 320, "height": 568}, locale="es-CL")
-        page.route(
-            "http://localhost/",
-            lambda route: route.fulfill(content_type="text/html", body=render_page()),
-        )
         page.route("**/cartelera.json", lambda route: route.fulfill(json=[MOVIE]))
+        page.set_default_timeout(2500)
         page.clock.install()
-        page.goto("http://localhost/")
+        page.goto(viewer)
         page.fill("#search", "angel")
         page.click(".poster")
         yield page
@@ -36,13 +47,18 @@ def page():
 
 def test_edit_all_cinemas_and_validate_inclusive_range(page):
     page.click("#save")
-    page.get_by_text("Editar").click()
+    expect(page.locator("#email:invalid")).to_have_count(1)
+    page.fill("#email", "demo@example.cl")
+    page.click("#save")
+    page.get_by_role("button", name="Editar", exact=True).click()
+    page.click("#venueSummary")
     all_cinemas = page.get_by_label("Todos", exact=True)
     expect(all_cinemas).to_have_count(1)
     all_cinemas.uncheck()
     save = page.locator("#save")
     expect(save).to_be_disabled()
     all_cinemas.check()
+    page.click("#done")
     page.get_by_text("Rango", exact=True).click()
     expect(page.locator("#end")).to_have_value("2026-12-15")
     expect(save).to_be_enabled()
@@ -50,14 +66,17 @@ def test_edit_all_cinemas_and_validate_inclusive_range(page):
         page.fill("#end", invalid)
         expect(save).to_be_disabled()
     page.fill("#end", "2026-12-27")
-    save.click()
+    with page.expect_response(lambda r: r.request.method == "PUT") as response:
+        save.click()
+    assert response.value.status == 200
     expect(page.locator(".watch")).to_have_count(1)
 
 
 def test_refresh_recovers_and_updates_filters_without_resetting_draft(page):
-    page.click("summary")
+    page.click("#schedule summary")
     page.fill("#email", "demo@example.cl")
     page.select_option("#language", "Doblada")
+    page.click("#venueSummary")
     page.get_by_label("Cine Norte").check()
     page.route("**/cartelera.json", lambda route: route.fulfill(status=503))
     page.clock.fast_forward(15000)
@@ -97,8 +116,47 @@ def test_public_viewer_keeps_draft_and_chain_filters_separate(page):
     expect(page.locator(".poster")).to_have_count(2)
     page.click("[data-chain=cinepolis]")
     page.click(".poster")
+    page.fill("#email", "demo@example.cl")
     expect(page.locator("#venues")).not_to_contain_text("Cine Norte")
-    page.click("summary")
+    page.click("#schedule summary")
     expect(page.locator("#times")).to_contain_text("00:00 · Formato sin informar · Español")
     page.click("#save")
     expect(page.locator(".watch")).to_contain_text("Cinépolis")
+
+
+def test_search_and_manage_from_another_browser(page, viewer):
+    records = [{**MOVIE, "cinema": f"Cine Ñuñoa {i:02}"} for i in range(18)]
+    page.route("**/cartelera.json", lambda route: route.fulfill(json=records))
+    page.clock.fast_forward(15000)
+    page.click("#venueSummary")
+    page.fill("#venueSearch", "nunoa 15")
+    expect(page.locator("#venues label:visible")).to_have_count(1)
+    page.get_by_label("Cine Ñuñoa 15").check()
+    page.fill("#venueSearch", "07")
+    page.get_by_label("Cine Ñuñoa 07").check()
+    page.click("#done")
+    expect(page.locator("#venueSummary")).to_contain_text("2 cines")
+    page.fill("#email", "demo@example.cl")
+    page.click("#save")
+    expect(page.locator(".watch")).to_contain_text("Ñuñoa 15")
+    page.reload()
+    page.click("#saved")
+    expect(page.locator(".watch")).to_contain_text("Ñuñoa 07")
+    page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    page.click(".link")
+    expect(page.locator("#notice")).to_contain_text("copiado")
+    link = page.evaluate("navigator.clipboard.readText()")
+    assert link.startswith(viewer + "#alerta=")
+    other = page.context.browser.new_page()
+    other.route("**/cartelera.json", lambda route: route.fulfill(json=records))
+    other.goto(viewer)
+    other.click("#saved")
+    expect(other.locator(".watch")).to_have_count(0)
+    other.goto(link)
+    expect(other.locator(".watch")).to_have_count(1)
+    other.get_by_text("Cancelar alerta").click()
+    expect(other.locator(".watch")).to_have_count(0)
+    page.reload()
+    page.click("#saved")
+    expect(page.locator("#alerts")).to_contain_text("Aún no")
+    other.close()
