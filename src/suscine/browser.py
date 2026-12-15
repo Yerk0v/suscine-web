@@ -20,15 +20,21 @@ NO_SHOWTIMES = "En este cine no tenemos funciones que cumplan con tu criterio de
 MONTHS = "ENE FEB MAR ABR MAY JUN JUL AGO SEP OCT NOV DIC".split()
 
 
+class AccessBlocked(ValueError):
+    """Stop polling this chain until the next cycle."""
+
+
 def open_public_page(page, url: str) -> None:
     response = page.goto(url, wait_until="domcontentloaded")
+    if response is not None and response.status in (403, 429):
+        raise AccessBlocked(f"Navigation stopped at {url} ({response.status})")
     if response is None or response.status >= 400:
         status = response.status if response else "no response"
         raise ValueError(f"Navigation stopped at {url} ({status})")
     if page.url.split("?", 1)[0].rstrip("/") != url.split("?", 1)[0].rstrip("/"):
         raise ValueError(f"Unexpected navigation from {url}")
     if re.search(r"just a moment|access denied|attention required", page.title(), re.I):
-        raise ValueError("The browser encountered an access challenge")
+        raise AccessBlocked("The browser encountered an access challenge")
 
 
 def header_theater(page, cinema: str):
@@ -220,7 +226,9 @@ def movie_candidates(page, slug: str | None, limit: int | None) -> list[dict]:
     return movies[:limit]
 
 
-def collect_schedule(cinema: str, limit: int | None, day: date, slug: str | None = None) -> dict:
+def collect_schedule(
+    cinema: str, limit: int | None, day: date, slug: str | None = None, *, headless: bool = False
+) -> dict:
     try:
         from playwright.sync_api import Error, TimeoutError, sync_playwright
     except ImportError:
@@ -230,7 +238,7 @@ def collect_schedule(cinema: str, limit: int | None, day: date, slug: str | None
     results = []
     try:
         with sync_playwright() as playwright:
-            browser = playwright.chromium.launch(channel="chrome", headless=False)
+            browser = playwright.chromium.launch(channel="chrome", headless=headless)
             context = browser.new_context(timezone_id="America/Santiago")
             page = context.new_page()
             page.set_default_timeout(8_000)
@@ -250,7 +258,8 @@ def collect_schedule(cinema: str, limit: int | None, day: date, slug: str | None
                     if len(headings) == 1:
                         movie["title"] = headings[0].strip() or None
                 name = movie["title"] or slug
-                print(f"[{index + 1}/{len(movies)}] {name}", file=sys.stderr)
+                if not headless:
+                    print(f"[{index + 1}/{len(movies)}] {name}", file=sys.stderr)
                 try:
                     results.append(read_movie(page, movie, cinema, day))
                 except (TimeoutError, ValueError) as exc:

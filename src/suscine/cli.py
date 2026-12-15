@@ -133,6 +133,11 @@ def log_collection(result: dict) -> None:
 
 
 def main() -> int:
+    if sys.argv[1:2] == ["worker"]:
+        from suscine.worker import main as worker_main
+
+        return worker_main(sys.argv[2:])
+
     if sys.argv[1:2] == ["cinepolis"]:
         from suscine.captures import CinepolisCapture
         from suscine.cinepolis import collect
@@ -239,7 +244,7 @@ def main() -> int:
 
     parser = argparse.ArgumentParser(
         description="Export Chilean cinema listings as JSON (default: Cinemark)",
-        epilog="Commands: cinepolis, serve, notify, diff, store",
+        epilog="Commands: cinepolis, serve, worker, notify, diff, store",
     )
     page = parser.add_mutually_exclusive_group()
     parser.add_argument("--movie", help="Movie slug, e.g. hechizo-bienvenidos-a-hexe")

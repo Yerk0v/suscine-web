@@ -6,7 +6,7 @@ Run commands from the repository root with Python 3.12 and uv.
 
 - **Collect** · [Cinemark](#collect-a-cinemark-schedule-for-one-date) · [Cinépolis](#cinépolis-chile-cli)
 - **Store** · [SQLite](#save-confirmed-schedules-locally) · [Compare exports](#compare-browser-exports-offline)
-- **Run** · [Viewer](#serve-the-local-interface) · [Gmail](#optional-gmail-delivery) · [API](#local-api)
+- **Run** · [Viewer](#serve-the-local-interface) · [Worker](#local-worker) · [Gmail](#optional-gmail-delivery) · [API](#local-api)
 - **Explore** · [Offline preview](#build-a-standalone-preview) · [Notebook](#notebook) · [Tests](#tests)
 
 ## Cinemark catalog
@@ -217,7 +217,50 @@ message per email address and event. Cancellation revokes the links and
 removes the subscription. The delivery history retains a recipient digest
 and event ID for deduplication. Failed sends can be retried by running
 the command again. An interruption between SMTP acceptance and the SQLite
-commit can cause a duplicate. There is no background worker.
+commit can cause a duplicate. For automatic checks, run the worker below.
+
+### Local worker
+
+Run the viewer with `--email` and confirm a subscription first. In another
+terminal, use the same `--db` path and viewer `--port` (defaults are
+`data/suscine.db` and 8000). The worker reads SQLite directly. The viewer
+must be running to open links in email.
+
+```bash
+uv run suscine worker --plan
+uv run suscine worker --once
+uv run suscine worker --interval 60 --days 7 --port 8080 --send
+```
+
+- **Plan** lists the lookups and exits without writing, opening Chrome or
+  contacting Gmail. If you see `lookups=0`, check for confirmed alerts
+  with dates still ahead and saved cinemas for the selected chain.
+- **Collect** runs immediately. Without `--once`, the worker waits
+  `--interval` minutes after each cycle, then reads subscriptions again.
+  The default is 60 minutes. Stop with Ctrl+C. A file lock prevents two
+  workers from running against the same database on macOS and Linux.
+- **Deliver** requires `--send`. Otherwise each cycle saves schedules and
+  events and prints `would_send`. A later sending cycle can deliver those
+  events if it verifies the same future showtimes again.
+
+**Cualquiera** checks today in Santiago and the next six days by default.
+Set `--days` to 1–14 to adjust this rolling window. Specific dates and
+inclusive ranges use their own dates and skip past days. **Todos** uses
+every venue saved for the chain in SQLite. To include venues shown only
+through JSON exports, save them with `uv run suscine store cinepolis.json`
+or select individual cinemas when creating the alert.
+
+Cinemark uses headless Chrome for one movie per cinema and day. Cinépolis
+opens a visible Chrome window and reads all movies for the cinema and day.
+Overlapping watches share the same lookup. Checks run one at a time with
+a ten-second pause between them. An HTTP 403, 429 or access challenge during
+navigation defers the rest of that chain until the next cycle.
+
+A failed lookup preserves the previous schedule. Only movies verified
+during this cycle qualify for delivery. The next cycle retries failed
+checks and pending messages while they remain relevant. A one-time run
+returns exit code 1 on a collection or delivery error. Inspect the plan
+and rerun the matching collector manually for more detail.
 
 ### Larger local demo
 
