@@ -131,6 +131,32 @@ def log_collection(result: dict) -> None:
 
 
 def main() -> int:
+    if sys.argv[1:2] == ["cinepolis"]:
+        from suscine.cinepolis import collect
+
+        parser = argparse.ArgumentParser(prog="suscine cinepolis", description="Cinépolis Chile")
+        parser.add_argument("--cinema", required=True, help="Exact cinema name, e.g. La Reina")
+        parser.add_argument(
+            "--date",
+            type=date.fromisoformat,
+            default=datetime.now(SANTIAGO).date(),
+            help="Listed date in YYYY-MM-DD (default: today in Santiago)",
+        )
+        parser.add_argument("-o", "--output", type=Path)
+        args = parser.parse_args(sys.argv[2:])
+        try:
+            result = collect(args.cinema.strip(), args.date)
+            output = json.dumps(result, ensure_ascii=False, indent=2)
+            if args.output:
+                args.output.write_text(output + "\n", encoding="utf-8")
+            else:
+                print(output)
+            log_collection(result)
+        except (ValueError, OSError) as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+        return 0
+
     if sys.argv[1:2] == ["serve"]:
         from suscine.server import serve
 
@@ -175,8 +201,8 @@ def main() -> int:
         return 0
 
     parser = argparse.ArgumentParser(
-        description="Export Cinemark public-page data as JSON",
-        epilog="Commands: suscine serve, suscine diff [BEFORE] AFTER, suscine store EXPORT ...",
+        description="Export Chilean cinema listings as JSON (default: Cinemark)",
+        epilog="Commands: suscine cinepolis, suscine serve, suscine diff, suscine store",
     )
     page = parser.add_mutually_exclusive_group()
     parser.add_argument("--movie", help="Movie slug, e.g. hechizo-bienvenidos-a-hexe")

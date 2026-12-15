@@ -1,7 +1,10 @@
 # Suscine
 
-A small CLI that reads Cinemark Chile public pages and exports JSON. Python
-3.12, HTTPX, and the standard library are enough for this first version.
+Suscine reads public movie listings in Chile. Cinemark supports local schedule
+storage and the viewer. The [Cinépolis Chile CLI](#cinépolis-chile-cli) is an
+independent extraction experiment. Use Python 3.12 and uv.
+
+## Cinemark catalog
 
 ```bash
 uv sync --locked
@@ -32,7 +35,38 @@ That path has fixture coverage. Its presence on Cinemark remains unverified.
 [Reviewed movie page](https://www.cinemark.cl/pelicula/avengers-doomsday) ·
 [ScreeningEvent vocabulary](https://schema.org/ScreeningEvent)
 
-## Collect a cinema schedule for one date
+## Cinépolis Chile CLI
+
+Use installed Google Chrome and the exact cinema name under **Horarios** on
+[Cinépolis Chile](https://cinepolis.com/cl). For example, `Plaza Egaña` and
+`Plaza Egaña Premium` are separate choices.
+
+```bash
+uv run suscine cinepolis --cinema "La Reina"
+uv run suscine cinepolis --cinema "Plaza Egaña" --date 2026-12-15 -o cinepolis.json
+```
+
+Replace the example date with a day offered by the cinema. Omitting it uses
+today in Santiago. The command opens a fresh Chrome session, selects one
+cinema and reads all movies with visible showtimes for that day. JSON goes
+to stdout or the output file. The collection summary goes to stderr.
+
+The collector checks the selected cinema name, URL, schedule groups, active
+date and movie timestamps. Parsed times must match the visible list in order,
+including repeated midnight screenings. An unavailable day, empty listing or
+failed check exits with an error before writing the export. A missing movie
+does not establish that it has no showtimes.
+
+Each movie has a Cinépolis slug and title. Screenings preserve the displayed
+language and per-time badges such as `4DX + 3D`, `SJ`, `IMAX` or `VIP`.
+An unmarked time has `format: null`. Seat availability is unknown. The
+`cinepolis` source kind keeps this experimental export separate from the
+Cinemark diff, store, API and viewer workflows.
+
+Run `uv run pytest -q tests/cinepolis_chrome.py` to exercise the selectors and
+date transition in Chrome using a synthetic page without contacting the site.
+
+## Collect a Cinemark schedule for one date
 
 With Chrome and Playwright installed in your project environment:
 

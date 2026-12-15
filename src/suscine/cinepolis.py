@@ -1,0 +1,160 @@
+"""Read one Cinépolis Chile cinema and day from the public Horarios view."""
+
+import re
+from datetime import UTC, date, datetime
+from urllib.parse import parse_qs, urlsplit
+
+from playwright.sync_api import Error, Page, TimeoutError, sync_playwright
+
+from suscine.browser import MONTHS, SANTIAGO, open_public_page
+
+HOME = "https://cinepolis.com/cl"
+DATES = ".mf-schedules-date-item"
+ACTIVE = DATES + '[class~="mf-schedules-sm:bg-light-blue"]'
+CARD = ".mf-locations-movie-card-horizontal"
+
+# Take one snapshot so a rerender cannot mix groups from different days.
+# The card's category4 describes only one session. Read each time's own badges.
+SNAPSHOT = """list => {
+    const visible = e => e.checkVisibility();
+    const cards = [...list.querySelectorAll('.mf-locations-movie-card-horizontal')];
+    return {
+        text: list.innerText,
+        movies: cards.filter(visible).map(card => ({
+            slug: card.dataset.id,
+            title: card.querySelector('h2')?.innerText.trim(),
+            stamp: card.dataset.item_category2,
+            groups: [...card.querySelectorAll('.mf-schedules-schedule-section > div')]
+                .filter(visible).map(group => ({
+                    cinema: group.parentElement.parentElement.id,
+                    language: group.querySelector(':scope > :first-child label')?.innerText.trim(),
+                    slots: [...group.querySelectorAll('.mf-schedules-schedules-item')]
+                        .filter(visible).map(slot => ({
+                            time: slot.innerText.trim(),
+                            badges: [...slot.querySelectorAll('img')]
+                                .filter(img => img.alt !== 'icono de capacidad')
+                                .map(img => img.alt.trim())
+                        }))
+                }))
+        }))
+    };
+}"""
+
+
+def parse_movies(snapshot: dict, cinema: str, cinema_id: str, day: date) -> list[dict]:
+    movies = []
+    seen = set()
+    hours = []
+    for card in snapshot["movies"]:
+        slug = card.get("slug")
+        if not slug or slug in seen or not card.get("title"):
+            raise ValueError("Missing or duplicate movie identity")
+        seen.add(slug)
+        if not card.get("stamp", "").startswith(day.isoformat() + "T"):
+            raise ValueError(f"Cannot confirm the date for {slug}")
+        rows = []
+        for group in card["groups"]:
+            language = group.get("language")
+            if (
+                group["cinema"] != cinema_id
+                or language not in {"Español", "Original", "Subtitulada"}
+                or not group["slots"]
+            ):
+                raise ValueError(f"Unverified cinema or language group for {slug}")
+            for slot in group["slots"]:
+                hour = slot["time"]
+                badges = slot["badges"]
+                if not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", hour) or "" in badges:
+                    raise ValueError(f"Unrecognized showtime for {slug}")
+                hours.append(hour)
+                rows.append(
+                    {
+                        "cinema": cinema,
+                        "local_date": day.isoformat(),
+                        "local_time": hour,
+                        "timezone": SANTIAGO.key,
+                        "language": language,
+                        "format": " + ".join(badges) or None,
+                        "availability": None,
+                    }
+                )
+        if not rows:
+            raise ValueError(f"No verified showtimes for {slug}")
+        movies.append(
+            {"slug": slug, "title": card["title"], "status": "observed", "screenings": rows}
+        )
+    visible = re.findall(r"(?m)^\s*(\d{1,2}:\d{2})\s*$", snapshot["text"])
+    if not hours or hours != visible:
+        raise ValueError(f"Cannot reconcile {len(hours)} parsed times with {len(visible)} visible")
+    return movies
+
+
+def read_schedule(page: Page, cinema: str, day: date) -> dict:
+    open_public_page(page, HOME)
+    panel = page.locator("#primary-selector-container")
+    panel.get_by_text("Horarios", exact=True).click()
+    panel.get_by_text("Elige tu cine", exact=True).click()
+    page.locator('input[type="text"]:visible').fill(cinema)
+    page.get_by_text(cinema, exact=True).filter(visible=True).click()
+    page.get_by_text("Aplicar selección", exact=True).click()
+    selected = panel.locator("button").get_by_text(cinema, exact=True).filter(visible=True)
+    selected.wait_for()
+    page.wait_for_url("**?cinema=*")
+    source = page.url
+    ids = parse_qs(urlsplit(source).query).get("cinema", [])
+    if len(ids) != 1 or not ids[0] or "," in ids[0]:
+        raise ValueError("Cannot confirm a single cinema")
+
+    tabs = panel.locator(DATES).filter(visible=True)
+    tabs.first.wait_for()
+    label = re.compile(rf"^0?{day.day}\s+{MONTHS[day.month - 1]}$", re.I)
+    target = tabs.filter(has=page.get_by_text(label))
+    if target.count() != 1:
+        offered = ", ".join(s.strip().split("\n")[-1] for s in tabs.all_inner_texts())
+        raise ValueError(f"Date {day} unavailable. Visible dates: {offered}")
+    active = panel.locator(ACTIVE).filter(visible=True)
+    if not target.and_(active).count():
+        target.click()
+    target.and_(active).wait_for()
+    # Selection changes before the old movie cards disappear.
+    page.wait_for_function(
+        """([selector, day]) => {
+            const cards = [...document.querySelectorAll(selector)].filter(e => e.checkVisibility());
+            return cards.length && cards.every(c => c.dataset.item_category2?.startsWith(day));
+        }""",
+        arg=["#movies-list-content " + CARD, day.isoformat() + "T"],
+    )
+    snapshot = panel.locator("#movies-list-content").evaluate(SNAPSHOT)
+    if (
+        not selected.is_visible()
+        or page.url != source
+        or active.count() != 1
+        or not target.and_(active).count()
+    ):
+        raise ValueError("Cinema or date changed during capture")
+    movies = parse_movies(snapshot, cinema, ids[0], day)
+    return {
+        "source_kind": "cinepolis",
+        "source_url": source,
+        "observed_at": datetime.now(UTC).isoformat(),
+        "capture_scope": {"cinema": cinema, "cinema_id": ids[0], "date": day.isoformat()},
+        "movies": movies,
+    }
+
+
+def collect(cinema: str, day: date) -> dict:
+    if not cinema or day < datetime.now(SANTIAGO).date():
+        raise ValueError("Provide a cinema and a current or future Santiago date")
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(channel="chrome", headless=False)
+            try:
+                page = browser.new_page(locale="es-CL", timezone_id=SANTIAGO.key)
+                page.set_default_timeout(12000)
+                return read_schedule(page, cinema, day)
+            finally:
+                browser.close()
+    except TimeoutError as exc:
+        raise ValueError(f"Could not verify {cinema} on {day}: {exc.message[:240]}") from None
+    except Error as exc:
+        raise ValueError(f"Chrome: {exc.message.splitlines()[0]}") from None
