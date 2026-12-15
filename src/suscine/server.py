@@ -7,7 +7,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from suscine.storage import read_schedules
+from suscine.auth import LIFETIME, Auth
+from suscine.feed import read_feed
 
 TEMPLATE = Path(__file__).with_name("template.html")
 
@@ -26,7 +27,9 @@ def render_page(payload: str = "null") -> str:
 class ScheduleHandler(BaseHTTPRequestHandler):
     feed_summary: str | None = None
 
-    def __init__(self, *args, database: Path, **kwargs):
+    def __init__(self, *args, database: Path, auth: Auth, exports: list[Path], **kwargs):
+        self.auth = auth
+        self.exports = exports
         self.database = database
         super().__init__(*args, **kwargs)
 
@@ -44,19 +47,38 @@ class ScheduleHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", f"{content_type}; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
+        if status == 401:
+            self.send_header(
+                "WWW-Authenticate",
+                'Basic realm="Suscine", charset="UTF-8"' if self.command == "POST" else "Bearer",
+            )
         self.end_headers()
         self.wfile.write(data)
+
+    def do_POST(self) -> None:
+        if urlsplit(self.path).path != "/api/token":
+            self.send_error(405)
+            return
+        token = self.auth.issue(self.headers.get("Authorization", ""))
+        if token is None:
+            self.respond(401, '{"error":"Invalid credentials"}', "application/json")
+            return
+        payload = {"access_token": token, "token_type": "Bearer", "expires_in": LIFETIME}
+        self.respond(200, json.dumps(payload), "application/json")
 
     def do_GET(self) -> None:
         path = urlsplit(self.path).path
         if path == "/":
             self.respond(200, render_page(), "text/html")
         elif path == "/api/schedules":
+            if not self.auth.accepts(self.headers.get("Authorization", "")):
+                self.respond(401, '{"error":"Sign in required"}', "application/json")
+                return
             try:
-                records = read_schedules(self.database)
+                records = read_feed(self.database, self.exports)
             except (sqlite3.Error, ValueError, OSError) as error:
                 self.feed_summary = f"error={type(error).__name__}"
-                self.respond(503, '{"error":"Schedule database unavailable"}', "application/json")
+                self.respond(503, '{"error":"Schedule feed unavailable"}', "application/json")
                 return
             count = sum(len(record["times"] or []) for record in records)
             latest = max((record["observed_at"] for record in records), default="none")
@@ -66,13 +88,15 @@ class ScheduleHandler(BaseHTTPRequestHandler):
             self.send_error(404)
 
 
-def local_server(database: Path, port: int) -> ThreadingHTTPServer:
-    handler = partial(ScheduleHandler, database=database)
+def local_server(
+    database: Path, port: int, password: str, exports: list[Path]
+) -> ThreadingHTTPServer:
+    handler = partial(ScheduleHandler, database=database, auth=Auth(password), exports=exports)
     return ThreadingHTTPServer(("127.0.0.1", port), handler)
 
 
-def serve(database: Path, port: int) -> None:
-    with local_server(database, port) as server:
+def serve(database: Path, port: int, password: str, exports: list[Path]) -> None:
+    with local_server(database, port, password, exports) as server:
         print(f"Suscine at http://127.0.0.1:{server.server_port}/ (Ctrl+C to stop)", flush=True)
         try:
             server.serve_forever()

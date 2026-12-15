@@ -1,22 +1,42 @@
+import base64
 import json
+import time
 from io import BytesIO
 from pathlib import Path
 from unittest.mock import Mock
 
+import jwt
+import pytest
+
+from suscine.auth import Auth
 from suscine.diff import parse_capture
 from suscine.server import ScheduleHandler
 from suscine.storage import save_capture
 
+AUTH = Auth("sí-secret")
+BASIC = "Basic " + base64.b64encode("suscine:sí-secret".encode()).decode()
 
-def request(database: Path, path: str, method: str = "GET") -> tuple[int, bytes, bytes]:
+
+def request(
+    database: Path,
+    path: str,
+    method: str = "GET",
+    authorization: str | None = None,
+    exports: tuple[Path, ...] = (),
+) -> tuple[int, bytes, bytes]:
     """Exercise HTTP parsing and serialization without opening a network port."""
+    if authorization is None:
+        authorization = f"Bearer {AUTH.issue(BASIC)}"
     connection = Mock()
     connection.makefile.return_value = BytesIO(
-        f"{method} {path} HTTP/1.0\r\nHost: localhost\r\n\r\n".encode()
+        f"{method} {path} HTTP/1.0\r\nHost: localhost\r\n".encode()
+        + f"Authorization: {authorization}\r\n\r\n".encode()
     )
     output = BytesIO()
     connection.sendall.side_effect = output.write
-    ScheduleHandler(connection, ("127.0.0.1", 1), Mock(), database=database)
+    ScheduleHandler(
+        connection, ("127.0.0.1", 1), Mock(), database=database, auth=AUTH, exports=list(exports)
+    )
     headers, body = output.getvalue().split(b"\r\n\r\n", 1)
     return int(headers.split()[1]), headers, body
 
@@ -29,7 +49,7 @@ def test_routes_do_not_create_or_serve_database(tmp_path: Path):
     assert b"function posterArt(" in page and b"function dateWindow(" in page
     assert b"/*STYLES*/" not in page and b"/*SCRIPT*/" not in page
     assert request(database, "/private.db")[0] == 404
-    assert request(database, "/api/schedules", "POST")[0] == 501
+    assert request(database, "/api/schedules", "POST")[0] == 405
     assert request(database, "/api/schedules")[0] == 503
     assert not database.exists()
 
@@ -91,3 +111,104 @@ def test_refresh_logs_one_line_per_read(tmp_path, capsys):
     success = capsys.readouterr().err.splitlines()
     assert len(success) == 1
     assert "schedule_refresh=ok http=200 schedules=0 showtimes=0 latest=none" in success[0]
+
+
+def test_token_exchange_and_authorization(tmp_path):
+    db = tmp_path / "missing.db"
+    for header in ["", "Basic ???", "Basic d3Jvbmc=", "Bearer invalid"]:
+        assert request(db, "/api/token", "POST", header)[0] == 401
+    status, headers, body = request(db, "/api/token", "POST", BASIC)
+    assert status == 200 and b"no-store" in headers
+    token = json.loads(body)["access_token"]
+    assert request(db, "/api/schedules", authorization=f"Bearer {token}")[0] == 503
+    assert not Auth("sí-secret").accepts("Bearer " + token)
+    for header in ["", BASIC, "Bearer invalid", "Bearer " + token + "x"]:
+        status, headers, _ = request(db, "/api/schedules", authorization=header)
+        assert status == 401 and b"WWW-Authenticate: Bearer" in headers
+    with pytest.raises(ValueError):
+        Auth(" ")
+
+
+def test_rejects_expired_or_incomplete_tokens():
+    now = int(time.time())
+    for claims in [
+        {"sub": "suscine", "iat": now - 100, "exp": now - 10},
+        {"sub": "suscine", "iat": now},
+        {"sub": "other", "iat": now, "exp": now + 60},
+    ]:
+        assert not AUTH.accepts("Bearer " + jwt.encode(claims, AUTH.key, algorithm="HS256"))
+
+
+def test_cinepolis_feed_preserves_sessions_and_checks_scope(tmp_path):
+    db = tmp_path / "missing.db"
+    path = tmp_path / "capture.json"
+    row = {
+        "cinema": "La Reina",
+        "local_date": "2026-12-16",
+        "local_time": "00:00",
+        "timezone": "America/Santiago",
+        "language": "Subtitulada",
+        "format": None,
+        "availability": None,
+    }
+    capture = {
+        "source_kind": "cinepolis",
+        "source_url": "https://cinepolis.com/cl?cinema=la-reina",
+        "capture_scope": {"cinema": "La Reina", "cinema_id": "la-reina", "date": "2026-12-16"},
+        "observed_at": "2026-12-15T01:40:44Z",
+        "movies": [
+            {
+                "title": "Test",
+                "slug": "test",
+                "status": "observed",
+                "screenings": [row, row, {**row, "format": "4DX + 3D"}],
+            }
+        ],
+    }
+    path.write_text(json.dumps(capture))
+    older = tmp_path / "old.json"
+    capture["observed_at"] = "2026-12-14T23:00:00Z"
+    older.write_text(json.dumps(capture))
+
+    def feed():
+        return request(db, "/api/schedules", exports=(path, older))
+
+    status, _, body = feed()
+    assert status == 200 and not db.exists()
+    (record,) = json.loads(body)
+    assert record["chain"] == "cinepolis"
+    assert record["observed_at"] == "2026-12-15T01:40:44+00:00"
+    assert record["times"] == [["00:00", None, "Subtitulada"]] * 2 + [
+        ["00:00", "4DX + 3D", "Subtitulada"]
+    ]
+    cinemark = {
+        "source_kind": "browser",
+        "capture_scope": {"cinema": "Cinemark Norte", "date": "2026-12-16"},
+        "observed_at": "2026-12-15T01:40:44Z",
+        "movies": [
+            {
+                "url": "https://www.cinemark.cl/pelicula/test",
+                "title": "Test",
+                "status": "no_screenings",
+                "screenings": [],
+            }
+        ],
+    }
+    save_capture(db, *parse_capture(cinemark))
+    first, second = json.loads(feed()[2])
+    assert (first["chain"], second["chain"]) == ("cinemark", "cinepolis")
+    assert first["url"] != second["url"]
+    for field, invalid in [
+        ("cinema", "Other"),
+        ("local_date", "2026-12-17"),
+        ("local_time", "24:00"),
+        ("timezone", "UTC"),
+        ("language", ""),
+    ]:
+        original = row[field]
+        row[field] = invalid
+        path.write_text(json.dumps(capture))
+        assert feed()[0] == 503
+        row[field] = original
+    path.write_text("invalid")
+    assert feed()[0] == 503
