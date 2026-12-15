@@ -133,6 +133,7 @@ def log_collection(result: dict) -> None:
 
 def main() -> int:
     if sys.argv[1:2] == ["cinepolis"]:
+        from suscine.captures import CinepolisCapture
         from suscine.cinepolis import collect
 
         parser = argparse.ArgumentParser(prog="suscine cinepolis", description="Cinépolis Chile")
@@ -144,16 +145,22 @@ def main() -> int:
             help="Listed date in YYYY-MM-DD (default: today in Santiago)",
         )
         parser.add_argument("-o", "--output", type=Path)
+        parser.add_argument("--db", type=Path, help="Save the capture to SQLite")
         args = parser.parse_args(sys.argv[2:])
+        if args.db and args.output and args.db.resolve() == args.output.resolve():
+            parser.error("--db and --output must use different files")
         try:
             result = collect(args.cinema.strip(), args.date)
             output = json.dumps(result, ensure_ascii=False, indent=2)
+            if args.db:
+                capture = CinepolisCapture.model_validate_json(output, strict=True)
+                result["changes"] = save_capture(args.db, *capture.as_capture())
             if args.output:
                 args.output.write_text(output + "\n", encoding="utf-8")
             else:
                 print(output)
             log_collection(result)
-        except (ValueError, OSError) as exc:
+        except (ValueError, OSError, sqlite3.Error) as exc:
             print(f"Error: {exc}", file=sys.stderr)
             return 1
         return 0

@@ -6,7 +6,8 @@ from contextlib import closing
 from datetime import UTC, date, datetime
 from pathlib import Path
 
-from suscine.diff import compare_movies, screening_keys
+from suscine.cinepolis import POSTER
+from suscine.diff import compare_movies, screening_keys, venue_key
 from suscine.rendered import poster_url
 
 DEFAULT_DB = Path("data/suscine.db")
@@ -15,7 +16,7 @@ DEFAULT_DB = Path("data/suscine.db")
 def save_capture(database: Path, cinema: str, day: date, observed: datetime, movies: dict) -> dict:
     database.parent.mkdir(parents=True, exist_ok=True)
     stamp = observed.astimezone(UTC).isoformat()
-    scope = (cinema, day.isoformat())
+    scope = (venue_key(cinema, movies), day.isoformat())
     with closing(sqlite3.connect(database)) as db, db:
         # Serialize readers that intend to update the same baseline.
         db.execute("BEGIN IMMEDIATE")
@@ -45,9 +46,9 @@ def save_capture(database: Path, cinema: str, day: date, observed: datetime, mov
         for url in result["baseline"] + result["compared"]:
             movie = current[url]
             payload = {key: movie.get(key) for key in ("title", "status", "screenings")}
-            payload["poster_url"] = poster_url(movie.get("poster_url")) or previous.get(
-                url, {}
-            ).get("poster_url")
+            if movie.get("cinema_id"):
+                payload.update(cinema_id=movie["cinema_id"], cinema=cinema)
+            payload["poster_url"] = movie_poster(movie) or previous.get(url, {}).get("poster_url")
             db.execute(
                 """
                 INSERT INTO schedules (cinema, day, url, observed, movie) VALUES (?, ?, ?, ?, ?)
@@ -88,6 +89,30 @@ def picker_posters(path: Path) -> dict[str, str]:
     }
 
 
+def movie_poster(movie: dict) -> str | None:
+    image = movie.get("poster_url")
+    if movie.get("cinema_id"):
+        return image if isinstance(image, str) and POSTER.fullmatch(image) else None
+    return poster_url(image)
+
+
+def schedule_record(cinema: str, day: date, observed: str, url: str, movie: dict) -> dict:
+    record = {
+        "date": day.isoformat(),
+        "observed_at": observed,
+        "cinema": cinema,
+        "url": url,
+        "title": movie.get("title") or url.rsplit("/", 1)[1],
+        "poster_url": movie_poster(movie),
+    }
+    if movie.get("cinema_id"):
+        # The visible list preserves repeated showtimes and unknown formats.
+        times = [(r["local_time"], r["format"], r["language"]) for r in movie["screenings"]]
+        return dict(record, chain="cinepolis", cinema_id=movie["cinema_id"], times=times)
+    keys = screening_keys(movie, cinema, day)
+    return dict(record, chain="cinemark", times=sorted(keys) if keys is not None else None)
+
+
 def read_schedules(database: Path) -> list[dict]:
     """Read the last confirmed result per scope for the local preview."""
     posters = picker_posters(database.with_name("picker.json"))
@@ -98,16 +123,10 @@ def read_schedules(database: Path) -> list[dict]:
         records = []
         for day, cinema, url, observed, payload in rows:
             movie = json.loads(payload)
-            keys = screening_keys(movie, cinema, date.fromisoformat(day))
-            records.append(
-                {
-                    "date": day,
-                    "observed_at": observed,
-                    "cinema": cinema,
-                    "url": url,
-                    "poster_url": poster_url(movie.get("poster_url")) or posters.get(url),
-                    "title": movie.get("title") or url.rsplit("/", 1)[1],
-                    "times": sorted(keys) if keys is not None else None,
-                }
+            record = schedule_record(
+                movie.get("cinema", cinema), date.fromisoformat(day), observed, url, movie
             )
+            if record["chain"] == "cinemark" and not record["poster_url"]:
+                record["poster_url"] = posters.get(url)
+            records.append(record)
         return records

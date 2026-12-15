@@ -7,10 +7,22 @@ from datetime import UTC, date, datetime, time
 from pathlib import Path
 
 from suscine.browser import SANTIAGO
+from suscine.captures import CinepolisCapture
 
 
 def load_capture(path: Path) -> tuple[str, date, datetime, dict]:
-    return parse_capture(json.loads(path.read_text(encoding="utf-8")), str(path))
+    raw = path.read_bytes()
+    data = json.loads(raw)
+    if isinstance(data, dict) and data.get("source_kind") == "cinepolis":
+        return CinepolisCapture.model_validate_json(raw, strict=True).as_capture()
+    return parse_capture(data, str(path))
+
+
+def venue_key(cinema: str, movies: dict) -> str:
+    # A skipped or older movie can be represented by an empty record.
+    first = next((movie for movie in movies.values() if movie), {})
+    cinema_id = first.get("cinema_id")
+    return f"cinepolis:{cinema_id}" if cinema_id else cinema
 
 
 def parse_capture(data: dict, path: str = "browser capture") -> tuple[str, date, datetime, dict]:
@@ -41,6 +53,8 @@ def parse_capture(data: dict, path: str = "browser capture") -> tuple[str, date,
             or url in by_url
         ):
             raise ValueError(f"Invalid or duplicate movie URL in {path}")
+        if "cinema_id" in movie:
+            raise ValueError("Unexpected Cinépolis identifier in Cinemark capture")
         by_url[url] = movie
     return cinema, day, observed, by_url
 
@@ -65,7 +79,12 @@ def screening_keys(movie: dict, cinema: str, day: date) -> set[tuple[str, str, s
         ):
             raise ValueError("Screening does not match its capture scope")
         start, fmt, language = row.get("local_time"), row.get("format"), row.get("language")
-        if not all(isinstance(field, str) and field.strip() for field in (start, fmt, language)):
+        # Use an empty format only inside the comparison key so mixed labels sort.
+        if fmt is None and movie.get("cinema_id"):
+            fmt = ""
+        elif not isinstance(fmt, str) or not fmt.strip():
+            return None
+        if not all(isinstance(field, str) and field.strip() for field in (start, language)):
             return None
         if not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", start):
             raise ValueError("Expected a local screening time in HH:MM")
@@ -78,7 +97,7 @@ def compare(before: Path | None, after: Path) -> dict:
     previous = {}
     if before:
         old_cinema, old_day, earlier, previous = load_capture(before)
-        if (cinema, day) != (old_cinema, old_day):
+        if day != old_day or venue_key(cinema, current) != venue_key(old_cinema, previous):
             raise ValueError("Compare captures for the same cinema and date")
         if earlier > observed or (earlier == observed and previous != current):
             raise ValueError("Supply the earlier capture first, with distinct observation times")
@@ -99,7 +118,8 @@ def compare_movies(
     }
     for url in sorted(previous.keys() | current.keys()):
         new = screening_keys(current.get(url, {}), cinema, day)
-        old = screening_keys(previous.get(url, {}), cinema, day)
+        prior = previous.get(url, {})
+        old = screening_keys(prior, prior.get("cinema", cinema), day)
         if new is None:
             result["skipped"].append(url)
             continue
@@ -111,7 +131,15 @@ def compare_movies(
             local = datetime.combine(day, time.fromisoformat(start), SANTIAGO)
             if local.astimezone(UTC) <= observed:
                 continue
-            identity = ["SHOWTIME_ADDED", url, cinema, day.isoformat(), start, fmt, language]
+            identity = [
+                "SHOWTIME_ADDED",
+                url,
+                venue_key(cinema, current),
+                day.isoformat(),
+                start,
+                fmt,
+                language,
+            ]
             result["events"].append(
                 {
                     "event": "SHOWTIME_ADDED",
@@ -122,7 +150,7 @@ def compare_movies(
                     "local_date": day.isoformat(),
                     "local_time": start,
                     "timezone": "America/Santiago",
-                    "format": fmt,
+                    "format": fmt or None,
                     "language": language,
                 }
             )
