@@ -6,6 +6,7 @@ from playwright.sync_api import expect, sync_playwright
 from suscine.server import render_page
 
 MOVIE = {
+    "chain": "cinemark",
     "url": "https://www.cinemark.cl/pelicula/angel",
     "title": "Ángel",
     "date": "2026-12-14",
@@ -24,7 +25,7 @@ def page():
             "http://localhost/",
             lambda route: route.fulfill(content_type="text/html", body=render_page()),
         )
-        page.route("**/api/schedules", lambda route: route.fulfill(json=[MOVIE]))
+        page.route("**/cartelera.json", lambda route: route.fulfill(json=[MOVIE]))
         page.clock.install()
         page.goto("http://localhost/")
         page.fill("#search", "angel")
@@ -58,14 +59,14 @@ def test_refresh_recovers_and_updates_filters_without_resetting_draft(page):
     page.fill("#email", "demo@example.cl")
     page.select_option("#language", "Doblada")
     page.get_by_label("Cine Norte").check()
-    page.route("**/api/schedules", lambda route: route.fulfill(status=503))
+    page.route("**/cartelera.json", lambda route: route.fulfill(status=503))
     page.clock.fast_forward(15000)
     expect(page.locator("#status")).to_contain_text("No pudimos actualizar")
     expect(page.locator("#times")).to_contain_text("18:00")
 
     updated = {**MOVIE, "times": [["19:00", "2D", "Doblada"]]}
     other = {**MOVIE, "cinema": "Cine Sur", "times": [["20:00", "XD 3D", "Doblada"]]}
-    page.route("**/api/schedules", lambda route: route.fulfill(json=[updated, other]))
+    page.route("**/cartelera.json", lambda route: route.fulfill(json=[updated, other]))
     page.clock.fast_forward(15000)
     expect(page.locator("#status")).to_be_empty()
     expect(page.locator("#email")).to_have_value("demo@example.cl")
@@ -75,3 +76,29 @@ def test_refresh_recovers_and_updates_filters_without_resetting_draft(page):
     page.get_by_label("Cine Sur").check()
     page.select_option("#format", "XD 3D")
     expect(page.locator("#times b")).to_have_text(["20:00"])
+
+
+def test_public_viewer_keeps_draft_and_chain_filters_separate(page):
+    expect(page.locator('input[type="password"]')).to_have_count(0)
+    page.fill("#email", "demo@example.cl")
+    other = {
+        **MOVIE,
+        "chain": "cinepolis",
+        "url": "https://cinepolis.com/cl#angel",
+        "cinema": "La Reina",
+        "times": [["00:00", None, "Español"]],
+    }
+    page.route("**/cartelera.json", lambda route: route.fulfill(json=[MOVIE, other]))
+    page.clock.fast_forward(15000)
+    expect(page.locator("#chains")).to_be_visible()
+    expect(page.locator("#email")).to_have_value("demo@example.cl")
+    expect(page.locator("#venues")).not_to_contain_text("La Reina")
+    page.click("#close")
+    expect(page.locator(".poster")).to_have_count(2)
+    page.click("[data-chain=cinepolis]")
+    page.click(".poster")
+    expect(page.locator("#venues")).not_to_contain_text("Cine Norte")
+    page.click("summary")
+    expect(page.locator("#times")).to_contain_text("00:00 · Formato sin informar · Español")
+    page.click("#save")
+    expect(page.locator(".watch")).to_contain_text("Cinépolis")

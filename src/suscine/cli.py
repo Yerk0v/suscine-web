@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 import re
 import sqlite3
 import sys
@@ -163,12 +164,21 @@ def main() -> int:
         parser = argparse.ArgumentParser(prog="suscine serve", description="Local schedule viewer")
         parser.add_argument("--db", type=Path, default=DEFAULT_DB)
         parser.add_argument("--port", type=int, default=8000)
+        parser.add_argument(
+            "--cinepolis",
+            type=Path,
+            nargs="+",
+            default=[],
+            metavar="FILE",
+            help="Cinépolis JSON exports to include in the schedule feed",
+        )
         args = parser.parse_args(sys.argv[2:])
         if not 1 <= args.port <= 65535:
             parser.error("--port must be between 1 and 65535")
         try:
-            serve(args.db, args.port)
-        except OSError as exc:
+            password = os.environ.get("SUSCINE_PASSWORD")
+            serve(args.db, args.port, password, args.cinepolis)
+        except (ValueError, OSError) as exc:
             print(f"Cannot start local server: {exc}", file=sys.stderr)
             return 1
         return 0
