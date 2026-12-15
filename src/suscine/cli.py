@@ -16,6 +16,7 @@ import httpx
 
 from suscine.browser import SANTIAGO, collect_schedule
 from suscine.diff import compare, load_capture, parse_capture
+from suscine.mail import Mail
 from suscine.rendered import ORIGIN, Picker, rendered_screenings
 from suscine.storage import DEFAULT_DB, save_capture
 
@@ -133,6 +134,7 @@ def log_collection(result: dict) -> None:
 
 def main() -> int:
     if sys.argv[1:2] == ["cinepolis"]:
+        from suscine.captures import CinepolisCapture
         from suscine.cinepolis import collect
 
         parser = argparse.ArgumentParser(prog="suscine cinepolis", description="Cinépolis Chile")
@@ -144,18 +146,42 @@ def main() -> int:
             help="Listed date in YYYY-MM-DD (default: today in Santiago)",
         )
         parser.add_argument("-o", "--output", type=Path)
+        parser.add_argument("--db", type=Path, help="Save the capture to SQLite")
         args = parser.parse_args(sys.argv[2:])
+        if args.db and args.output and args.db.resolve() == args.output.resolve():
+            parser.error("--db and --output must use different files")
         try:
             result = collect(args.cinema.strip(), args.date)
             output = json.dumps(result, ensure_ascii=False, indent=2)
+            if args.db:
+                capture = CinepolisCapture.model_validate_json(output, strict=True)
+                result["changes"] = save_capture(args.db, *capture.as_capture())
             if args.output:
                 args.output.write_text(output + "\n", encoding="utf-8")
             else:
                 print(output)
             log_collection(result)
-        except (ValueError, OSError) as exc:
+        except (ValueError, OSError, sqlite3.Error) as exc:
             print(f"Error: {exc}", file=sys.stderr)
             return 1
+        return 0
+
+    if sys.argv[1:2] == ["notify"]:
+        from suscine.notify import notify
+
+        parser = argparse.ArgumentParser(prog="suscine notify")
+        parser.add_argument("--db", type=Path, default=DEFAULT_DB)
+        parser.add_argument("--port", type=int, default=8000)
+        parser.add_argument("--send", action="store_true", help="Deliver matches via Gmail")
+        args = parser.parse_args(sys.argv[2:])
+        if not 1 <= args.port <= 65535:
+            parser.error("--port must be between 1 and 65535")
+        try:
+            count = notify(args.db, args.port, Mail.load() if args.send else None)
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            print(f"Cannot process alerts ({type(exc).__name__})", file=sys.stderr)
+            return 1
+        print(f"{'Sent' if args.send else 'Would send'}: {count}")
         return 0
 
     if sys.argv[1:2] == ["serve"]:
@@ -164,6 +190,7 @@ def main() -> int:
         parser = argparse.ArgumentParser(prog="suscine serve", description="Local schedule viewer")
         parser.add_argument("--db", type=Path, default=DEFAULT_DB)
         parser.add_argument("--port", type=int, default=8000)
+        parser.add_argument("--email", action="store_true", help="Send Gmail confirmations")
         parser.add_argument(
             "--cinepolis",
             type=Path,
@@ -177,7 +204,7 @@ def main() -> int:
             parser.error("--port must be between 1 and 65535")
         try:
             password = os.environ.get("SUSCINE_PASSWORD")
-            serve(args.db, args.port, password, args.cinepolis)
+            serve(args.db, args.port, password, args.cinepolis, Mail.load() if args.email else None)
         except (ValueError, OSError) as exc:
             print(f"Cannot start local server: {exc}", file=sys.stderr)
             return 1
@@ -212,7 +239,7 @@ def main() -> int:
 
     parser = argparse.ArgumentParser(
         description="Export Chilean cinema listings as JSON (default: Cinemark)",
-        epilog="Commands: suscine cinepolis, suscine serve, suscine diff, suscine store",
+        epilog="Commands: cinepolis, serve, notify, diff, store",
     )
     page = parser.add_mutually_exclusive_group()
     parser.add_argument("--movie", help="Movie slug, e.g. hechizo-bienvenidos-a-hexe")

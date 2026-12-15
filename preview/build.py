@@ -5,10 +5,9 @@ import json
 import sqlite3
 from pathlib import Path
 
-from suscine.diff import load_capture, screening_keys
-from suscine.rendered import poster_url
+from suscine.diff import load_capture, venue_key
 from suscine.server import render_page
-from suscine.storage import read_schedules
+from suscine.storage import read_schedules, schedule_record
 
 
 def build(paths: list[Path]) -> str:
@@ -16,22 +15,10 @@ def build(paths: list[Path]) -> str:
     for path in paths:
         cinema, day, observed, movies = load_capture(path)
         for url, movie in movies.items():
-            key = (day.isoformat(), cinema, url)
+            key = (day.isoformat(), venue_key(cinema, movies), url)
             if key in latest and observed <= latest[key][0]:
                 continue
-            keys = screening_keys(movie, cinema, day)
-            latest[key] = (
-                observed,
-                {
-                    "date": day.isoformat(),
-                    "observed_at": observed.isoformat(),
-                    "cinema": cinema,
-                    "url": url,
-                    "poster_url": poster_url(movie.get("poster_url")),
-                    "title": movie.get("title") or url.rsplit("/", 1)[1],
-                    "times": sorted(keys) if keys is not None else None,
-                },
-            )
+            latest[key] = (observed, schedule_record(cinema, day, observed.isoformat(), url, movie))
     return render([record for _, record in latest.values()])
 
 

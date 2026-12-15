@@ -96,3 +96,83 @@ def test_poster_metadata_survives_refresh_without_new_events(tmp_path):
     (tmp_path / "picker.json").write_text("invalid")
     save_capture(database, *parse_capture(snapshot(14, "19:00")))
     assert read_schedules(database)[0]["poster_url"] == url
+
+
+def test_cinepolis_storage_diff_and_replay(tmp_path):
+    from suscine.diff import compare, load_capture
+    from suscine.feed import read_feed
+
+    db = tmp_path / "test.db"
+    row = {
+        "cinema": "La Reina",
+        "local_date": "2026-12-16",
+        "local_time": "00:00",
+        "timezone": "America/Santiago",
+        "language": "Subtitulada",
+        "format": None,
+        "availability": None,
+    }
+    movie = {
+        "slug": "test",
+        "title": "Test",
+        "status": "observed",
+        "poster_url": "https://pimcore-content.cinepolis.com/assets/Chile/Tickets/Movies/Test/Es/a.jpg",
+        "screenings": [row, row],
+    }
+    capture = {
+        "source_kind": "cinepolis",
+        "source_url": "https://cinepolis.com/cl?cinema=la-reina",
+        "observed_at": "2026-12-14T11:00:00Z",
+        "capture_scope": {"cinema": "La Reina", "cinema_id": "la-reina", "date": "2026-12-16"},
+        "movies": [movie],
+    }
+    paths = []
+    for hour, added in [(11, []), (12, [{**row, "local_time": "16:30"}, {**row, "format": "3D"}])]:
+        path = tmp_path / f"{hour}.json"
+        capture["observed_at"] = f"2026-12-14T{hour}:00:00Z"
+        movie["screenings"].extend(added)
+        path.write_text(json.dumps(capture))
+        paths.append(path)
+        result = save_capture(db, *load_capture(path))
+        assert len(result["events"]) == len(added)
+        movie.pop("poster_url", None)
+    assert compare(*paths)["events"] == result["events"]
+    assert {e["format"] for e in result["events"]} == {None, "3D"}
+    assert save_capture(db, *load_capture(paths[0]))["skipped"]
+    (record,) = read_feed(db, paths)
+    assert record["chain"] == "cinepolis" and record["cinema"] == "La Reina"
+    assert record["poster_url"].endswith("a.jpg")
+    assert len(record["times"]) == 4 and record["times"][0] == record["times"][1]
+    assert not save_capture(db, *load_capture(paths[1]))["events"]
+
+
+def test_cinepolis_cli_direct_save_and_export(tmp_path, monkeypatch, capsys):
+    database = tmp_path / "cine.db"
+    export = tmp_path / "movie.json"
+    capture = snapshot(12, "15:00")
+    capture.update(source_kind="cinepolis", source_url="https://cinepolis.com/cl?cinema=demo")
+    capture["capture_scope"]["cinema_id"] = "demo"
+    movie = capture["movies"][0]
+    del movie["url"]
+    movie["slug"] = "demo"
+    movie["screenings"][0].update(availability=None, format=None)
+    monkeypatch.setattr("suscine.cinepolis.collect", lambda *_: capture)
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "suscine",
+            "cinepolis",
+            "--cinema",
+            "Cinemark Test",
+            "--db",
+            str(database),
+            "-o",
+            str(export),
+        ],
+    )
+    assert main() == 0
+    assert "collection=ok" in capsys.readouterr().err
+    assert read_schedules(database)[0]["chain"] == "cinepolis"
+    monkeypatch.setattr("sys.argv", ["suscine", "store", str(export), "--db", str(database)])
+    assert main() == 0
+    assert json.loads(capsys.readouterr().out)["skipped"] == ["https://cinepolis.com/cl#demo"]

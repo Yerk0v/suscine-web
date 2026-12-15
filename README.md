@@ -1,7 +1,7 @@
 # Suscine
 
-Suscine combines Cinemark Chile schedules from SQLite with [Cinépolis Chile
-exports](#cinépolis-chile-cli) in one local viewer. Use Python 3.12 and uv.
+Suscine stores Cinemark Chile and [Cinépolis Chile](#cinépolis-chile-cli)
+schedules in SQLite and supports account-free email subscriptions. Use Python 3.12 and uv.
 
 ## Cinemark catalog
 
@@ -59,8 +59,10 @@ does not establish that it has no showtimes.
 Each movie has a Cinépolis slug and title. Screenings preserve the displayed
 language and per-time badges such as `4DX + 3D`, `SJ`, `IMAX` or `VIP`.
 An unmarked time has `format: null`. Seat availability is unknown. Pass exports to
-`suscine serve --cinepolis` to view them. The SQLite store and change detector
-remain Cinemark-only.
+`suscine serve --cinepolis` to view them. Use `suscine store cinepolis.json` to save
+an export or add `--db data/suscine.db` to the collector. Both chains support
+`suscine diff`. Unmarked formats remain null and repeated showtimes remain
+visible. Identical time, language and format combinations share an event.
 
 Run `uv run pytest -q tests/cinepolis_chrome.py` to exercise the selectors and
 date transition in Chrome using a synthetic page without contacting the site.
@@ -133,7 +135,7 @@ uv run suscine serve --port 8080 --cinepolis cinepolis.json
 ```
 
 Use your own filenames after `--cinepolis`, separated by spaces. Omit that
-option for Cinemark alone. The server reads `data/suscine.db` when present.
+option to read only the schedules saved in SQLite. The server reads `data/suscine.db` when present.
 Use `--db PATH` to choose another file. Cinépolis also works without SQLite.
 
 Open [Suscine on localhost](http://127.0.0.1:8080/) to browse immediately.
@@ -142,10 +144,83 @@ reach the viewer can read those listings. The browser receives no API
 credentials. Stop the server with Ctrl+C.
 
 **Todas** groups cards by chain. Select **Cinemark** or **Cinépolis** to
-narrow the search. Each simulated alert belongs to one chain, including when
+narrow the search. Each alert belongs to one chain, including when
 you select **Todos** under **Cines**. Create a separate alert for the other
 chain. Cinépolis displays **Formato sin informar**
 when no badge was present.
+
+### Account-free subscriptions
+
+Open a movie, expand **Cines**, search by name and check one or more cinemas.
+Search ignores accents and keeps previous selections. **Todos** includes all
+cinemas for the selected chain. Enter an email address and select **Crear
+alerta**. No account is required.
+
+**Mis alertas** lists this browser's alerts. **Copiar enlace privado** copies a
+management link for one subscription. Anyone with that link can view the
+email address, edit the preferences or choose **Cancelar alerta**. Save the
+link privately before clearing browser storage. A localhost link works in
+another browser on the same computer while the server is running.
+
+By default the server saves alerts without sending email. These alerts
+stay local even after you enable delivery. Cancel and recreate a local
+alert to receive a confirmation email. If you lose all private links and
+browser data, there is no self-service recovery.
+
+The server keeps subscriptions in a separate file beside the schedule
+database, by default `data/suscine.subscriptions.db`. Each row holds an
+email address, preferences and a stable SHA-256 digest of a random private
+token. Several alerts can share an address. Treat the file as private.
+Cancellation removes the row. Browser local storage holds management tokens.
+They stay separate from the JWT used by direct schedule API clients.
+
+`POST /subscriptions` accepts JSON and returns a new token and alert.
+`GET`, `PUT` and `DELETE` on that path require the corresponding
+`X-Subscription-Token` header. The private link passes the token in the URL
+fragment. There is no endpoint to list subscriptions by email.
+
+### Optional Gmail delivery
+
+Copy `.env.example` to `.env` if you do not already have one. Fill in the
+sender address and Gmail app password. Keep this file private. Variables
+in the process environment take precedence. SMTP uses STARTTLS on port 587.
+
+```bash
+uv run suscine serve --port 8080 --email
+```
+
+Create an alert, open the private confirmation link on the same computer
+and accept the prompt within 24 hours. If the link expires, cancel and
+recreate the alert. The confirmation token is single-use. Changing the
+address requires a separate alert. Each email includes a private link
+to edit or cancel that alert under **Mis alertas**.
+
+After collecting new schedules into SQLite, use the same database and
+port as the viewer. JSON files passed only to `serve --cinepolis` are
+display-only. Use `store` or collect with `--db` to generate events.
+
+```bash
+uv run suscine notify --port 8080         # preview the count
+uv run suscine notify --port 8080 --send  # send matching alerts
+```
+
+The first capture establishes a baseline. Only subsequent additions
+observed after confirmation qualify. A screening must still appear in the
+saved schedule and start in the future. Overlapping alerts produce one
+message per email address and event. Cancellation revokes the links and
+removes the subscription. The delivery history retains a recipient digest
+and event ID for deduplication. Failed sends can be retried by running
+the command again. An interruption between SMTP acceptance and the SQLite
+commit can cause a duplicate. There is no background worker.
+
+### Larger local demo
+
+Run `uv run python preview/large_demo.py` and visit
+[the fictional catalog](http://127.0.0.1:8081/). Each run creates a new
+temporary database through the application storage layer. It contains 18
+venues per chain, 12 titles per chain and four showtimes per day over a
+week. This gives 12,096 showtimes without contacting cinema sites. The
+demo has its own subscription file. Stop it with Ctrl+C.
 
 ### Local API
 
@@ -187,7 +262,7 @@ The page requests the public listings
 every 15 seconds. Each GET rereads the configured files in read-only mode.
 Replace a Cinépolis export at the same path to refresh its schedules. The selected movie shows its last confirmation
 time in Santiago. A failed read leaves the last view visible with a warning.
-Alerts are simulated in the current tab. This local development server
+An unchanged public feed returns HTTP 304 with no response body. The server
 binds only to 127.0.0.1 and makes no requests to Cinemark.
 
 ### Movie posters and email preview
@@ -202,8 +277,8 @@ to refresh the optional catalog beside the SQLite database. The viewer uses
 the movie URL to match posters. Both previews load available poster links
 directly in the browser and fall back to generated artwork offline or on error.
 
-The optional email field uses browser validation. Its value lives with the
-simulated alert in the current tab and disappears on reload.
+The live viewer requires a valid email address. Only the standalone HTML
+preview keeps simulated alerts in the current tab.
 
 ## Build a standalone preview
 
@@ -247,9 +322,8 @@ uv run ruff format --check .
 ```
 
 With Google Chrome installed, run `uv run pytest -q tests/viewer_chrome.py`
-for the frontend regression tests. Playwright supplies a local test feed and
-advances the browser clock to exercise refresh and recovery without a database
-or a running server.
+for the frontend regression tests. The tests start an isolated local server
+with temporary subscription storage and use a synthetic schedule feed.
 
 ## Compare browser exports offline
 
@@ -271,11 +345,11 @@ for notification baselines because older parsers could miss grouped times.
 
 ## Save confirmed schedules locally
 
-Replay saved browser exports through the application. The default database
+Replay saved Cinemark and Cinépolis browser exports through the application. The default database
 is `data/suscine.db`. Each line of output summarizes one capture.
 
 ```bash
-uv run suscine store screenings-test-8.json duna-test.json ebenezer-test.json gran-avenida-test.json
+uv run suscine store screenings-test-8.json cinepolis.json
 uv run python preview/build.py --db data/suscine.db
 open data/preview.html
 ```
@@ -285,6 +359,7 @@ offered by the cinema. Omitting the date selects today in Santiago.
 
 ```bash
 uv run suscine --browser --cinema "Cinemark Gran Avenida" --limit 4 --db data/suscine.db
+uv run suscine cinepolis --cinema "La Reina" --db data/suscine.db
 ```
 
 The first confirmed observation per movie, cinema and date establishes a

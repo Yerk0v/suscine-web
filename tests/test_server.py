@@ -24,6 +24,8 @@ def request(
     authorization: str | None = None,
     exports: tuple[Path, ...] = (),
     auth: Auth | None = AUTH,
+    headers: str = "",
+    payload: bytes = b"",
 ) -> tuple[int, bytes, bytes]:
     """Exercise HTTP parsing and serialization without opening a network port."""
     if authorization is None:
@@ -31,7 +33,9 @@ def request(
     connection = Mock()
     connection.makefile.return_value = BytesIO(
         f"{method} {path} HTTP/1.0\r\nHost: localhost\r\n".encode()
-        + f"Authorization: {authorization}\r\n\r\n".encode()
+        + f"Authorization: {authorization}\r\n{headers}".encode()
+        + f"Content-Length: {len(payload)}\r\n\r\n".encode()
+        + payload
     )
     output = BytesIO()
     connection.sendall.side_effect = output.write
@@ -227,3 +231,88 @@ def test_cinepolis_feed_preserves_sessions_and_checks_scope(tmp_path):
         row[field] = original
     path.write_text("invalid")
     assert feed()[0] == 503
+
+
+def test_account_free_subscription_lifecycle(tmp_path):
+    db = tmp_path / "test.db"
+    watch = {
+        "chain": "cinepolis",
+        "title": "Example",
+        "url": "https://cinepolis.com/cl#example",
+        "mode": "any",
+        "from": "",
+        "to": "",
+        "cinemas": ["Norte", "Sur"],
+        "language": "",
+        "format": "",
+        "email": "cine@example.cl",
+    }
+
+    def send(method, token="", data=None):
+        headers = f"Content-Type: application/json\r\nX-Subscription-Token: {token}\r\n"
+        status, _, body = request(
+            db,
+            "/subscriptions",
+            method,
+            authorization="",
+            headers=headers,
+            payload=json.dumps(data).encode(),
+        )
+        return status, json.loads(body)
+
+    for invalid in [
+        {"email": ""},
+        {"email": "abc"},
+        {"chain": "cinemark"},
+        {"cinemas": []},
+        {"cinemas": ["", "Norte"]},
+        {"mode": "range", "from": "2026-12-01", "to": "2026-12-15"},
+    ]:
+        assert send("POST", data=watch | invalid)[0] == 422
+    assert request(db, "/subscriptions", "POST")[0] == 422
+    status, result = send("POST", data=watch)
+    assert status == 201
+    token = result["token"]
+    assert send("GET", token) == (200, watch)
+    assert send("POST", data=watch | {"cinemas": ["Sur", "Norte"]})[0] == 409
+    second = send("POST", data=watch | {"format": "3D"})[1]["token"]
+    assert token != second
+    for other in ["", "a" * 43]:
+        assert send("GET", other)[0] == 404
+        assert send("PUT", other, watch)[0] == 404
+        assert send("DELETE", other)[0] == 404
+    assert send("PUT", token, watch | {"format": "3D"})[0] == 409
+    updated = watch | {"mode": "range", "from": "2026-12-01", "to": "2026-12-14"}
+    assert send("PUT", token, updated)[1]["token"] == token
+    assert send("GET", token) == (200, updated)
+    assert send("DELETE", token)[0] == 200
+    assert send("GET", token)[0] == 404
+    assert send("GET", second)[1]["format"] == "3D"
+    assert not db.exists()
+
+
+def test_public_catalog_revalidation(tmp_path):
+    db = tmp_path / "test.db"
+    data = {
+        "source_kind": "browser",
+        "capture_scope": {"cinema": "Test", "date": "2026-12-14"},
+        "observed_at": "2026-12-13T12:00:00Z",
+        "movies": [],
+    }
+    save_capture(db, *parse_capture(data))
+    _, headers, _ = request(db, "/cartelera.json")
+    tag = next(line for line in headers.splitlines() if line.startswith(b"ETag:")).split()[1]
+    condition = f"If-None-Match: {tag.decode()}\r\n"
+    status, _, body = request(db, "/cartelera.json", headers=condition)
+    assert status == 304 and body == b""
+    data["movies"] = [
+        {
+            "url": "https://www.cinemark.cl/pelicula/one",
+            "title": "One",
+            "status": "no_screenings",
+            "screenings": [],
+        }
+    ]
+    save_capture(db, *parse_capture(data))
+    status, _, body = request(db, "/cartelera.json", headers=condition)
+    assert status == 200 and json.loads(body)[0]["title"] == "One"

@@ -4,10 +4,12 @@ version = "0.1.0"
 description = "Read Cinemark Chile public pages and export JSON"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "email-validator>=2.2,<3",
     "httpx>=0.28,<0.29",
     "playwright>=1.66.0",
     "pydantic>=2.11,<3",
     "pyjwt>=2.10,<3",
+    "python-dotenv>=1,<2",
 ]
 
 [project.scripts]

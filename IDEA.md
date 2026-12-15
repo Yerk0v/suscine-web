@@ -15,8 +15,7 @@ The local demo supports these watch preferences:
 The demo accepts one cinema, multiple cinemas or all cinemas. Share each movie/cinema/date lookup across subscribers who need
 it. Compare against the last successful observation and notify when a screening
 is added. A listed screening can be sold out, so a future seat-availability
-notification needs its own verified signal. Email delivery, recurring jobs,
-and subscriptions are future work.
+notification needs its own verified signal. Email delivery is manual. Recurring jobs are future work.
 
 ## Detect new showtimes locally
 
@@ -70,11 +69,15 @@ supports it. Pub/Sub message IDs alone cannot deduplicate a republished event.
 ## Frontend demo and remaining work
 
 The movie-first preview supports date, cinema, language and format preferences.
-Users can review, edit and remove simulated watches in the current tab.
+The local server saves email subscriptions in SQLite. A private link lets a
+subscriber manage one watch without creating an account. Only the standalone
+preview simulates watches in the current tab.
 A saved schedule shows its last confirmation time. Missing coverage and
 confirmed empty results have separate messages.
 
-Next, persist watches and evaluate them against new screening events. The
+The local notify command matches verified alerts to stored additions. It
+previews counts by default and sends through Gmail on explicit request.
+Next, schedule collection and delivery locally with retry limits. The
 collector still checks a single cinema and day per run. The feed retains
 confirmed state, so a later failed attempt needs separate tracking before
 the UI can flag a stale observation. Premium preferences need live validation.
