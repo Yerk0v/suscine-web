@@ -65,6 +65,21 @@ uv run suscine notify --port 8080
 uv run suscine notify --port 8080 --send
 ```
 
+## Check automatically
+
+After confirming an alert, open a second terminal in the project folder.
+Use the same database and port as the viewer.
+
+```bash
+uv run suscine worker --plan              # list checks without opening Chrome
+uv run suscine worker --once              # collect once and count matches
+uv run suscine worker --port 8080 --send  # check now, then hourly, and email matches
+```
+
+Leave the worker running while you want alerts. Press Ctrl+C to stop.
+The [worker guide](docs/reference.md#local-worker) explains which cinemas
+and dates it checks and how to change the interval.
+
 ## Learn more
 
 - [Command reference](docs/reference.md) covers SQLite, the local API, offline previews and tests.

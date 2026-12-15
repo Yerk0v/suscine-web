@@ -10,12 +10,12 @@ The local demo supports these watch preferences:
 - **Specific date**. Check one selected calendar day. Hour filters can wait.
 - **Date range**. Check each date in an inclusive window of 2 to 14 days.
   December 23–25 is a three-day example.
-- **Any available date**. Check the dates the cinema currently publishes.
+- **Any available date**. Check a rolling window of seven days by default.
 
 The demo accepts one cinema, multiple cinemas or all cinemas. Share each movie/cinema/date lookup across subscribers who need
 it. Compare against the last successful observation and notify when a screening
 is added. A listed screening can be sold out, so a future seat-availability
-notification needs its own verified signal. Email delivery is manual. Recurring jobs are future work.
+notification needs its own verified signal. The local worker can collect and deliver on a schedule.
 
 ## Detect new showtimes locally
 
@@ -35,12 +35,11 @@ comparisons. A movie omitted by the picker or a batch limit has no observation.
 4. Defer cancellation and rescheduling alerts. Without stable session IDs,
    a correction can look like a removal and an addition.
 
-## Later · Scheduled checks
+## Local scheduled checks
 
-Once recurring access is cleared, start with one run every 30 minutes.
-Group matching subscriptions so one lookup serves everyone watching the
-same scope. Skip overlapping runs and back off on throttling. Measure run
-time, request volume and schedule freshness before trying 15 minutes.
+The [worker](docs/reference.md#local-worker) groups confirmed subscriptions
+and checks each distinct scope once. It waits an hour between cycles by
+default and defers a blocked chain until the next cycle.
 
 Keep the current capture in memory. Between runs, retain the latest confirmed
 screening keys and observation time per scope, plus pending and delivered
@@ -77,8 +76,8 @@ confirmed empty results have separate messages.
 
 The local notify command matches verified alerts to stored additions. It
 previews counts by default and sends through Gmail on explicit request.
-Next, schedule collection and delivery locally with retry limits. The
-collector still checks a single cinema and day per run. The feed retains
+The worker repeats this process after collecting confirmed schedules.
+The feed retains
 confirmed state, so a later failed attempt needs separate tracking before
 the UI can flag a stale observation. Premium preferences need live validation.
 

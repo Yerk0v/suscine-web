@@ -40,7 +40,13 @@ def current_events(database: Path, now: datetime):
                 yield event, observed
 
 
-def notify(database: Path, port: int, mail: Mail | None = None) -> int:
+def notify(
+    database: Path,
+    port: int,
+    mail: Mail | None = None,
+    *,
+    verified: set[tuple[str, str, str]] | None = None,
+) -> int:
     """Count matches by default. Serialize delivery claims across local runs."""
     path = database.with_suffix(".subscriptions.db")
     if not path.exists() or not database.exists():
@@ -54,6 +60,9 @@ def notify(database: Path, port: int, mail: Mail | None = None) -> int:
             return 0  # Older databases contain only unverified local subscriptions.
         db.execute("PRAGMA foreign_keys=ON")
         for event, observed in current_events(database, datetime.now(UTC)):
+            scope = (event["url"], event["cinema"], event["local_date"])
+            if verified is not None and scope not in verified:
+                continue
             seen = set()
             candidates = db.execute(
                 "SELECT id FROM confirmations WHERE confirmed <= ? ORDER BY confirmed",

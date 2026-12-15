@@ -183,3 +183,19 @@ def change_alert(
         elif method == "PUT" and expires:
             result.update(delivery="active" if confirmed else "pending", id=key)
         return {"token": token, "watch": result}
+
+
+def confirmed_alerts(path: Path) -> list[Subscription]:
+    """Read a snapshot without holding a database connection during collection."""
+    if not path.exists():
+        return []
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        if not db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='confirmations'"
+        ).fetchone():
+            return []
+        rows = db.execute("""
+            SELECT email, preferences FROM subscriptions JOIN confirmations USING(id)
+            WHERE confirmed IS NOT NULL
+        """)
+        return [Subscription(email=email, **json.loads(prefs)) for email, prefs in rows]
