@@ -4,6 +4,9 @@ const start = byId("start");
 const end = byId("end");
 const editor = byId("editor");
 const alerts = new Map();
+const chainNames = {cinemark: "Cinemark", cinepolis: "Cinépolis"};
+let chain = "";
+let token;
 let movie;
 let editing;
 let nextId = 1;
@@ -45,8 +48,20 @@ function showMovies() {
         if (record.poster_url) posters.set(record.url, record.poster_url);
     }
     const seen = new Set();
+    let headingChain;
+    const multiple = new Set((captures || []).map(c => c.chain)).size > 1;
+    byId("chains").hidden = !multiple;
+    if (!multiple) chain = "";
+    for (const button of byId("chains").children) {
+        button.setAttribute("aria-pressed", String(button.dataset.chain === chain));
+    }
     for (const record of captures || []) {
+        if (chain && chain !== record.chain) continue;
         if (seen.has(record.url) || !normalize(record.title).includes(query)) continue;
+        if (!chain && multiple && headingChain !== record.chain) {
+            headingChain = record.chain;
+            grid.append(element("h2", chainNames[headingChain]));
+        }
         seen.add(record.url);
         const button = document.createElement("button");
         button.className = "poster";
@@ -83,6 +98,7 @@ function setOptions(id, values, current = "") {
 
 function openEditor(record, id = null) {
     movie = record;
+    byId("chainName").textContent = chainNames[record.chain] || "Cinemark";
     editing = id;
     const watch = alerts.get(id);
     byId("title").textContent = record.title;
@@ -101,10 +117,14 @@ function selectedCinemas() {
     return [...byId("venues").querySelectorAll("input:checked")].map(c => c.value).sort();
 }
 
+function chainRecords() {
+    return captures.filter(c => c.chain === movie.chain);
+}
+
 function setFilters(cinemas, language, format) {
     const venues = byId("venues");
     venues.replaceChildren();
-    const names = new Set(captures.map(c => c.cinema));
+    const names = new Set(chainRecords().map(c => c.cinema));
     for (const name of cinemas) {
         if (name) names.add(name);
     }
@@ -123,7 +143,12 @@ function setFilters(cinemas, language, format) {
         label.append(check, name || "Todos");
         venues.append(label);
     }
-    const times = captures.flatMap(c => c.times || []);
+    const times = chainRecords().flatMap(c => c.times || []);
+    if (movie.chain === "cinepolis") {
+        setOptions("language", times.map(t => t[2]), language);
+        setOptions("format", times.map(t => t[1]), format);
+        return;
+    }
     setOptions("language", ["Doblada", "Subtitulada", ...times.map(t => t[2])], language);
     setOptions("format", ["2D", "3D", "XD", "DBOX", "PREMIER", "INFINITY VISION",
         ...times.map(t => t[1])], format);
@@ -135,7 +160,7 @@ function preferences() {
     const cinemas = selectedCinemas();
     if (!dates || !cinemas.length) return null;
     return {
-        url: movie.url, title: movie.title, mode, ...dates, cinemas,
+        chain: movie.chain, url: movie.url, title: movie.title, mode, ...dates, cinemas,
         language: byId("language").value, format: byId("format").value,
         email: byId("email").value.trim()
     };
@@ -152,7 +177,7 @@ function showTimes(watch) {
     times.replaceChildren();
     if (!watch) return;
     const records = captures.filter(c => matches(c, watch));
-    const cinemas = watch.cinemas.includes("") ? new Set(captures.map(c => c.cinema)) : new Set(watch.cinemas);
+    const cinemas = watch.cinemas.includes("") ? new Set(chainRecords().map(c => c.cinema)) : new Set(watch.cinemas);
     const dayCount = watch.from
         ? 1 + (Date.parse(watch.to) - Date.parse(watch.from)) / 86400000
         : new Set(records.map(c => c.date)).size;
@@ -168,7 +193,7 @@ function showTimes(watch) {
         if (!rows.length) times.append(element("small", "Sin funciones para esta selección"));
         for (const [hour, format, language] of rows) {
             const row = document.createElement("div");
-            row.append(element("b", hour), " · " + format + " · " + language);
+            row.append(element("b", hour), " · " + (format || "Formato sin informar") + " · " + language);
             times.append(row);
         }
         const stamp = new Date(record.observed_at).toLocaleString("es-CL", {
@@ -212,7 +237,9 @@ function showAlerts() {
         card.className = "watch";
         const period = watch.mode === "any" ? "Cualquier fecha" : watch.mode === "range"
             ? dateLabel(watch.from) + " – " + dateLabel(watch.to) : dateLabel(watch.from);
-        card.append(element("h3", watch.title), element("div", period),
+        const label = element("small", chainNames[watch.chain] || "Cinemark");
+        label.className = "chain";
+        card.append(label, element("h3", watch.title), element("div", period),
             element("div", watch.cinemas.join(", ") || "Todos los cines"),
             element("small", [watch.language || "Cualquier idioma", watch.format || "Cualquier formato"].join(" · ")));
         if (watch.email) card.append(element("small", watch.email));
@@ -260,14 +287,58 @@ form.onsubmit = event => {
     showSaved(true);
 };
 byId("close").onclick = () => editor.close();
+byId("chains").onclick = event => {
+    if (event.target.dataset.chain === undefined) return;
+    chain = event.target.dataset.chain;
+    showMovies();
+};
 byId("search").oninput = showMovies;
 byId("about").onclick = () => byId("help").showModal();
 byId("browse").onclick = () => showSaved(false);
 byId("saved").onclick = () => showSaved(true);
 
+const login = byId("login");
+login.oncancel = event => event.preventDefault();
+byId("logout").onclick = () => location.reload();
+byId("signin").onsubmit = async event => {
+    event.preventDefault();
+    const submit = event.target.querySelector("button");
+    submit.disabled = true;
+    try {
+        const credentials = byId("user").value + ":" + byId("password").value;
+        const encoded = btoa(String.fromCharCode(...new TextEncoder().encode(credentials)));
+        const response = await fetch("/api/token", {
+            method: "POST", credentials: "omit", headers: {Authorization: "Basic " + encoded}
+        });
+        if (response.status === 401) {
+            byId("loginError").textContent = "Usuario o contraseña incorrectos.";
+            return;
+        }
+        if (!response.ok) throw new Error("Sign-in unavailable");
+        token = (await response.json()).access_token;
+        byId("loginError").textContent = "";
+        login.close();
+        byId("logout").hidden = false;
+        refresh();
+    } catch {
+        byId("loginError").textContent = "No pudimos iniciar sesión. Inténtalo de nuevo.";
+    } finally {
+        byId("password").value = "";
+        submit.disabled = false;
+    }
+};
+
 async function refresh() {
     try {
-        const response = await fetch("/api/schedules", {cache: "no-store"});
+        const response = await fetch("/api/schedules", {
+            cache: "no-store", headers: {Authorization: "Bearer " + token}
+        });
+        if (response.status === 401) {
+            token = null;
+            byId("loginError").textContent = "Tu sesión venció. Vuelve a ingresar.";
+            login.showModal();
+            return;
+        }
         if (!response.ok) throw new Error("Database unavailable");
         const records = await response.json();
         if (JSON.stringify(records) !== JSON.stringify(captures)) {
@@ -282,16 +353,16 @@ async function refresh() {
     } catch {
         byId("status").textContent = captures?.length
             ? "No pudimos actualizar. Mostramos la última cartelera guardada."
-            : "No pudimos leer la base de datos local. Reintentaremos en 15 segundos.";
+            : "No pudimos cargar la cartelera. Reintentaremos en 15 segundos.";
     } finally {
-        setTimeout(refresh, 15000);
+        if (token) setTimeout(refresh, 15000);
     }
 }
 
 showAlerts();
 if (captures === null) {
     byId("status").textContent = "Cargando cartelera…";
-    refresh();
+    login.showModal();
 } else {
     showMovies();
 }

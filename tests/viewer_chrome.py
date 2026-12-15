@@ -6,6 +6,7 @@ from playwright.sync_api import expect, sync_playwright
 from suscine.server import render_page
 
 MOVIE = {
+    "chain": "cinemark",
     "url": "https://www.cinemark.cl/pelicula/angel",
     "title": "Ángel",
     "date": "2026-12-14",
@@ -25,8 +26,11 @@ def page():
             lambda route: route.fulfill(content_type="text/html", body=render_page()),
         )
         page.route("**/api/schedules", lambda route: route.fulfill(json=[MOVIE]))
+        page.route("**/api/token", lambda route: route.fulfill(json={"access_token": "test"}))
         page.clock.install()
         page.goto("http://localhost/")
+        page.fill("#password", "test")
+        page.click("#signin button")
         page.fill("#search", "angel")
         page.click(".poster")
         yield page
@@ -75,3 +79,35 @@ def test_refresh_recovers_and_updates_filters_without_resetting_draft(page):
     page.get_by_label("Cine Sur").check()
     page.select_option("#format", "XD 3D")
     expect(page.locator("#times b")).to_have_text(["20:00"])
+
+
+def test_expired_session_keeps_draft_and_chain_filters_separate(page):
+    page.fill("#email", "demo@example.cl")
+    page.route("**/api/schedules", lambda route: route.fulfill(status=401), times=1)
+    page.clock.fast_forward(15000)
+    expect(page.locator("#login")).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(page.locator("#login")).to_be_visible()
+    other = {
+        **MOVIE,
+        "chain": "cinepolis",
+        "url": "https://cinepolis.com/cl#angel",
+        "cinema": "La Reina",
+        "times": [["00:00", None, "Español"]],
+    }
+    page.route("**/api/schedules", lambda route: route.fulfill(json=[MOVIE, other]))
+    page.fill("#password", "test")
+    page.click("#signin button")
+    expect(page.locator("#email")).to_have_value("demo@example.cl")
+    expect(page.locator("#venues")).not_to_contain_text("La Reina")
+    page.click("#close")
+    expect(page.locator(".poster")).to_have_count(2)
+    page.click("[data-chain=cinepolis]")
+    page.click(".poster")
+    expect(page.locator("#venues")).not_to_contain_text("Cine Norte")
+    page.click("summary")
+    expect(page.locator("#times")).to_contain_text("00:00 · Formato sin informar · Español")
+    page.click("#save")
+    expect(page.locator(".watch")).to_contain_text("Cinépolis")
+    page.click("#logout")
+    expect(page.locator("#login")).to_be_visible()

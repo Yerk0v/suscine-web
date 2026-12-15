@@ -13,12 +13,18 @@
       <button id="saved" aria-pressed="false">Mis alertas <span id="count"></span></button>
     </nav>
     <button class="info" id="about" aria-label="Información de la demo">i</button>
+    <button id="logout" hidden>Salir</button>
   </header>
   <p id="status" role="status"></p>
   <section id="catalog">
     <div class="toolbar">
       <h1>Elige tu película</h1>
       <input id="search" type="search" placeholder="Buscar película" aria-label="Buscar película">
+    </div>
+    <div id="chains" role="group" aria-label="Cadena de cine" hidden>
+      <button data-chain="" aria-pressed="true">Todas</button>
+      <button data-chain="cinemark" aria-pressed="false">Cinemark</button>
+      <button data-chain="cinepolis" aria-pressed="false">Cinépolis</button>
     </div>
     <div id="movies"></div>
   </section>
@@ -28,6 +34,17 @@
     <div id="alerts"></div>
   </section>
 </main>
+<dialog id="login" aria-labelledby="loginTitle">
+  <form id="signin">
+    <strong>Suscine</strong>
+    <h2 id="loginTitle">Ingresa a la cartelera</h2>
+    <label>Usuario<input id="user" autocomplete="username" value="suscine" required></label>
+    <label>Contraseña<input type="password" id="password" autocomplete="current-password" required></label>
+    <p id="loginError" role="alert"></p>
+    <button class="primary">Ingresar</button>
+    <small>Acceso local · Sesión de 30 minutos</small>
+  </form>
+</dialog>
 <dialog id="help" aria-labelledby="helpTitle">
   <form method="dialog">
     <h2 id="helpTitle">Demo local</h2>
@@ -38,6 +55,7 @@
 <dialog id="editor" aria-labelledby="title">
   <form id="preferences">
     <button type="button" id="close" aria-label="Cerrar">×</button>
+    <small id="chainName"></small>
     <h2 id="title"></h2>
     <fieldset>
       <legend>Fecha</legend>
