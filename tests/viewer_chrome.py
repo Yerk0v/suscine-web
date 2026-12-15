@@ -160,3 +160,37 @@ def test_search_and_manage_from_another_browser(page, viewer):
     page.click("#saved")
     expect(page.locator("#alerts")).to_contain_text("Aún no")
     other.close()
+
+
+def test_confirm_and_cancel_by_email(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
+    mail = Mock()
+    monkeypatch.setattr("suscine.server.read_feed", lambda *_: [dict(MOVIE, poster_url=None)])
+    with local_server(tmp_path / "test.db", 0, None, [], mail) as server, sync_playwright() as pw:
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page()
+            page.set_default_timeout(3500)
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.click(".poster")
+            page.fill("#email", "demo@example.cl")
+            page.click("#save")
+            expect(page.locator(".watch")).to_contain_text("Pendiente")
+            body = mail.send.call_args.args[2]
+            link = next(line for line in body.splitlines() if "&confirmar=" in line)
+            page.on("dialog", lambda dialog: dialog.accept())
+            page.goto(link)
+            expect(page.locator(".watch")).to_contain_text("Correo confirmado")
+            assert "#" not in page.url
+            page.get_by_role("button", name="Editar", exact=True).click()
+            assert not page.locator("#email").is_editable()
+            page.click("#close")
+            page.get_by_role("button", name="Cancelar alerta").click()
+            expect(page.locator(".watch")).to_have_count(0)
+            browser.close()
+        finally:
+            server.shutdown()
+            thread.join()

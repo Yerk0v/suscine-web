@@ -10,12 +10,13 @@ from urllib.parse import quote, urlsplit
 
 from suscine.auth import LIFETIME, Auth
 from suscine.feed import read_feed
+from suscine.mail import Mail
 from suscine.subscriptions import DuplicateAlert, Subscription, change_alert
 
 TEMPLATE = Path(__file__).with_name("template.html")
 
 
-def render_page(payload: str = "null") -> str:
+def render_page(payload: str = "null", email: bool = False) -> str:
     """Inline local assets for both the server and the offline HTML export."""
     html = TEMPLATE.read_text(encoding="utf-8")
     logo = TEMPLATE.with_name("logo.svg").read_text(encoding="utf-8").strip()
@@ -25,14 +26,24 @@ def render_page(payload: str = "null") -> str:
         TEMPLATE.with_name(name).read_text(encoding="utf-8") for name in ("posters.js", "viewer.js")
     )
     html = html.replace("/*STYLES*/", styles).replace("/*SCRIPT*/", scripts)
+    html = html.replace("/*EMAIL*/false", json.dumps(email))
     return html.replace("/*CAPTURES*/", payload)
 
 
 class ScheduleHandler(BaseHTTPRequestHandler):
     feed_summary: str | None = None
 
-    def __init__(self, *args, database: Path, auth: Auth | None, exports: list[Path], **kwargs):
+    def __init__(
+        self,
+        *args,
+        database: Path,
+        auth: Auth | None,
+        exports: list[Path],
+        mail: Mail | None = None,
+        **kwargs,
+    ):
         self.auth = auth
+        self.mail = mail
         self.exports = exports
         self.database = database
         super().__init__(*args, **kwargs)
@@ -70,13 +81,20 @@ class ScheduleHandler(BaseHTTPRequestHandler):
         token = self.headers.get("X-Subscription-Token", "")
         watch = None
         try:
-            if self.command in {"POST", "PUT"}:
+            method = "CONFIRM" if self.path == "/subscriptions/confirm" else self.command
+            if method in {"POST", "PUT"}:
                 length = int(self.headers.get("Content-Length", "0"))
                 if self.headers.get_content_type() != "application/json" or not 0 < length <= 32768:
                     raise ValueError("Expected JSON")
                 watch = Subscription.model_validate_json(self.rfile.read(length))
+                if self.mail and method == "POST":
+                    catalog = read_feed(self.database, self.exports)
+                    if not any(
+                        row["url"] == watch.url and row["title"] == watch.title for row in catalog
+                    ):
+                        raise ValueError("Unknown movie")
             path = self.database.with_suffix(".subscriptions.db")
-            result = change_alert(path, self.command, token, watch)
+            result = change_alert(path, method, token, watch, self.mail, self.server.server_port)
         except DuplicateAlert:
             self.respond(409, '{"error":"Duplicate alert"}', "application/json")
         except ValueError:
@@ -88,7 +106,7 @@ class ScheduleHandler(BaseHTTPRequestHandler):
                 self.respond(404, '{"error":"Unknown alert"}', "application/json")
             else:
                 self.respond(
-                    201 if self.command == "POST" else 200, json.dumps(result), "application/json"
+                    201 if method == "POST" else 200, json.dumps(result), "application/json"
                 )
 
     def do_PUT(self) -> None:
@@ -100,7 +118,7 @@ class ScheduleHandler(BaseHTTPRequestHandler):
     do_DELETE = do_PUT
 
     def do_POST(self) -> None:
-        if self.path == "/subscriptions":
+        if self.path in {"/subscriptions", "/subscriptions/confirm"}:
             self.subscription()
             return
         if urlsplit(self.path).path != "/api/token":
@@ -121,7 +139,7 @@ class ScheduleHandler(BaseHTTPRequestHandler):
         if self.path == "/subscriptions":
             self.subscription()
         elif path == "/":
-            self.respond(200, render_page(), "text/html")
+            self.respond(200, render_page(email=self.mail is not None), "text/html")
         elif path in {"/api/schedules", "/cartelera.json"}:
             if path == "/api/schedules" and (
                 self.auth is None or not self.auth.accepts(self.headers.get("Authorization", ""))
@@ -158,19 +176,22 @@ class ScheduleHandler(BaseHTTPRequestHandler):
 
 
 def local_server(
-    database: Path, port: int, password: str | None, exports: list[Path]
+    database: Path, port: int, password: str | None, exports: list[Path], mail: Mail | None = None
 ) -> ThreadingHTTPServer:
     handler = partial(
         ScheduleHandler,
         database=database,
         auth=Auth(password) if password else None,
         exports=exports,
+        mail=mail,
     )
     return ThreadingHTTPServer(("127.0.0.1", port), handler)
 
 
-def serve(database: Path, port: int, password: str | None, exports: list[Path]) -> None:
-    with local_server(database, port, password, exports) as server:
+def serve(
+    database: Path, port: int, password: str | None, exports: list[Path], mail: Mail | None = None
+) -> None:
+    with local_server(database, port, password, exports, mail) as server:
         print(f"Suscine at http://127.0.0.1:{server.server_port}/ (Ctrl+C to stop)", flush=True)
         try:
             server.serve_forever()

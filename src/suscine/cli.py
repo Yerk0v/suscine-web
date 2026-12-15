@@ -16,6 +16,7 @@ import httpx
 
 from suscine.browser import SANTIAGO, collect_schedule
 from suscine.diff import compare, load_capture, parse_capture
+from suscine.mail import Mail
 from suscine.rendered import ORIGIN, Picker, rendered_screenings
 from suscine.storage import DEFAULT_DB, save_capture
 
@@ -165,12 +166,31 @@ def main() -> int:
             return 1
         return 0
 
+    if sys.argv[1:2] == ["notify"]:
+        from suscine.notify import notify
+
+        parser = argparse.ArgumentParser(prog="suscine notify")
+        parser.add_argument("--db", type=Path, default=DEFAULT_DB)
+        parser.add_argument("--port", type=int, default=8000)
+        parser.add_argument("--send", action="store_true", help="Deliver matches via Gmail")
+        args = parser.parse_args(sys.argv[2:])
+        if not 1 <= args.port <= 65535:
+            parser.error("--port must be between 1 and 65535")
+        try:
+            count = notify(args.db, args.port, Mail.load() if args.send else None)
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            print(f"Cannot process alerts ({type(exc).__name__})", file=sys.stderr)
+            return 1
+        print(f"{'Sent' if args.send else 'Would send'}: {count}")
+        return 0
+
     if sys.argv[1:2] == ["serve"]:
         from suscine.server import serve
 
         parser = argparse.ArgumentParser(prog="suscine serve", description="Local schedule viewer")
         parser.add_argument("--db", type=Path, default=DEFAULT_DB)
         parser.add_argument("--port", type=int, default=8000)
+        parser.add_argument("--email", action="store_true", help="Send Gmail confirmations")
         parser.add_argument(
             "--cinepolis",
             type=Path,
@@ -184,7 +204,7 @@ def main() -> int:
             parser.error("--port must be between 1 and 65535")
         try:
             password = os.environ.get("SUSCINE_PASSWORD")
-            serve(args.db, args.port, password, args.cinepolis)
+            serve(args.db, args.port, password, args.cinepolis, Mail.load() if args.email else None)
         except (ValueError, OSError) as exc:
             print(f"Cannot start local server: {exc}", file=sys.stderr)
             return 1
@@ -219,7 +239,7 @@ def main() -> int:
 
     parser = argparse.ArgumentParser(
         description="Export Chilean cinema listings as JSON (default: Cinemark)",
-        epilog="Commands: suscine cinepolis, suscine serve, suscine diff, suscine store",
+        epilog="Commands: cinepolis, serve, notify, diff, store",
     )
     page = parser.add_mutually_exclusive_group()
     parser.add_argument("--movie", help="Movie slug, e.g. hechizo-bienvenidos-a-hexe")

@@ -162,10 +162,10 @@ email address, edit the preferences or choose **Cancelar alerta**. Save the
 link privately before clearing browser storage. A localhost link works in
 another browser on the same computer while the server is running.
 
-The local server validates email syntax but does not verify ownership or
-send messages yet. Use test addresses. Losing both the link and the browser
-data currently leaves no self-service recovery. Before sending real mail,
-confirm ownership and provide an unsubscribe link in every notification.
+By default the server saves alerts without sending email. These alerts
+stay local even after you enable delivery. Cancel and recreate a local
+alert to receive a confirmation email. If you lose all private links and
+browser data, there is no self-service recovery.
 
 The server keeps subscriptions in a separate file beside the schedule
 database, by default `data/suscine.subscriptions.db`. Each row holds an
@@ -178,6 +178,40 @@ They stay separate from the JWT used by direct schedule API clients.
 `GET`, `PUT` and `DELETE` on that path require the corresponding
 `X-Subscription-Token` header. The private link passes the token in the URL
 fragment. There is no endpoint to list subscriptions by email.
+
+### Optional Gmail delivery
+
+Copy `.env.example` to `.env` if you do not already have one. Fill in the
+sender address and Gmail app password. Keep this file private. Variables
+in the process environment take precedence. SMTP uses STARTTLS on port 587.
+
+```bash
+uv run suscine serve --port 8080 --email
+```
+
+Create an alert, open the private confirmation link on the same computer
+and accept the prompt within 24 hours. If the link expires, cancel and
+recreate the alert. The confirmation token is single-use. Changing the
+address requires a separate alert. Each email includes a private link
+to edit or cancel that alert under **Mis alertas**.
+
+After collecting new schedules into SQLite, use the same database and
+port as the viewer. JSON files passed only to `serve --cinepolis` are
+display-only. Use `store` or collect with `--db` to generate events.
+
+```bash
+uv run suscine notify --port 8080         # preview the count
+uv run suscine notify --port 8080 --send  # send matching alerts
+```
+
+The first capture establishes a baseline. Only subsequent additions
+observed after confirmation qualify. A screening must still appear in the
+saved schedule and start in the future. Overlapping alerts produce one
+message per email address and event. Cancellation revokes the links and
+removes the subscription. The delivery history retains a recipient digest
+and event ID for deduplication. Failed sends can be retried by running
+the command again. An interruption between SMTP acceptance and the SQLite
+commit can cause a duplicate. There is no background worker.
 
 ### Larger local demo
 

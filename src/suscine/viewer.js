@@ -4,6 +4,7 @@ const start = byId("start");
 const end = byId("end");
 const editor = byId("editor");
 const alerts = new Map();
+const emailEnabled = /*EMAIL*/false;
 const live = captures === null;
 const picker = byId("picker");
 const venueSearch = byId("venueSearch");
@@ -113,6 +114,12 @@ function openEditor(record, id = null) {
     editing = id;
     const watch = alerts.get(id);
     byId("title").textContent = record.title;
+    if (emailEnabled) {
+        byId("mailHint").textContent = watch?.delivery ? "Para cambiar tu correo, crea otra alerta."
+            : watch ? "Esta alerta se guardó sin envío de correos."
+            : "Te enviaremos un enlace para confirmar tu correo.";
+    }
+    byId("email").readOnly = Boolean(watch?.delivery);
     byId("email").value = watch?.email || "";
     byId("save").textContent = watch ? "Guardar cambios" : "Crear alerta";
     byId("schedule").open = false;
@@ -284,7 +291,9 @@ async function subscription(method, token, watch) {
     const headers = {};
     if (token) headers["X-Subscription-Token"] = token;
     if (watch) headers["Content-Type"] = "application/json";
-    const response = await fetch("/subscriptions", {
+    const confirming = method === "CONFIRM";
+    if (confirming) method = "POST";
+    const response = await fetch(confirming ? "/subscriptions/confirm" : "/subscriptions", {
         method, headers, body: JSON.stringify(watch), cache: "no-store"
     });
     if (response.status === 404) return null;
@@ -300,7 +309,9 @@ function forget(token) {
 }
 
 async function restoreAlerts() {
-    const linked = location.hash.slice(1).match(/^alerta=([A-Za-z0-9_-]{43})$/)?.[1];
+    const params = new URLSearchParams(location.hash.slice(1));
+    const linked = params.get("alerta")?.match(/^[A-Za-z0-9_-]{43}$/)?.[0];
+    const challenge = params.get("confirmar");
     if (linked) {
         history.replaceState(null, "", location.pathname);
         showSaved(true);
@@ -310,13 +321,27 @@ async function restoreAlerts() {
     if (linked) {
         tokens.add(linked);
         notice.textContent = "Tu enlace privado corresponde a la primera alerta.";
+        if (challenge && confirm("¿Quieres confirmar tu correo y activar esta alerta?")) {
+            try {
+                const active = await subscription("CONFIRM", challenge);
+                notice.textContent = active ? "¡Alerta confirmada!" :
+                    "Este enlace ya se usó o venció. Si sigue pendiente, cancela y crea la alerta de nuevo.";
+            } catch {
+                notice.textContent = "No pudimos confirmar tu correo. Vuelve a abrir el enlace.";
+            }
+        }
     }
     for (const token of tokens) {
         try {
             const watch = await subscription("GET", token);
             if (watch) {
+                if (watch.id) {
+                    for (const [other, saved] of alerts) {
+                        if (other !== token && saved.id === watch.id) forget(other);
+                    }
+                }
                 alerts.set(token, watch);
-                localStorage.setItem(storagePrefix + token, "1");
+                localStorage.setItem(storagePrefix + token, watch.delivery || "1");
             } else {
                 forget(token);
                 if (token === linked) notice.textContent = "Esta alerta ya no está disponible.";
@@ -345,6 +370,9 @@ function showAlerts(linked) {
             element("div", watch.cinemas.join(", ") || "Todos los cines"),
             element("small", [watch.language || "Cualquier idioma", watch.format || "Cualquier formato"].join(" · ")));
         if (watch.email) card.append(element("small", watch.email));
+        if (watch.delivery) card.append(element("small", watch.delivery === "active"
+            ? "Correo confirmado" : "Pendiente de confirmación · Revisa tu correo"));
+        else if (emailEnabled) card.append(element("small", "Sin envío · Crea una nueva alerta para recibir correos"));
         const actions = document.createElement("div");
         actions.className = "pair";
         const edit = element("button", "Editar");
@@ -429,8 +457,9 @@ form.onsubmit = async event => {
                 notice.textContent = "Esta alerta ya no está disponible.";
             } else {
                 alerts.set(result.token, result.watch);
-                localStorage.setItem(storagePrefix + result.token, "1");
-                notice.textContent = editing ? "Cambios guardados." : "Alerta guardada.";
+                localStorage.setItem(storagePrefix + result.token, result.watch.delivery || "1");
+                notice.textContent = editing ? "Cambios guardados." : result.watch.delivery
+                    ? "Revisa tu correo y confirma tu alerta dentro de 24 horas." : "Alerta guardada.";
             }
         } catch (error) {
             byId("warning").textContent = error.message;
@@ -489,7 +518,10 @@ async function refresh() {
 
 showAlerts();
 if (live) {
-    byId("alertInfo").textContent = "Alertas de este navegador. Guarda tu enlace privado para gestionar la alerta desde otro navegador. Aún no enviamos correos.";
+    if (emailEnabled) byId("mailInfo").textContent = "Confirma tu correo para recibir avisos de nuevas funciones.";
+    byId("alertInfo").textContent = emailEnabled
+        ? "Confirma tu correo para activar cada alerta. Puedes cancelarla cuando quieras."
+        : "Alertas de este navegador. Guarda tu enlace privado para gestionar la alerta desde otro navegador. Aún no enviamos correos.";
     restoreAlerts().catch(() => { notice.textContent = "No se pudo acceder al almacenamiento local."; });
     window.addEventListener("hashchange", restoreAlerts);
     window.addEventListener("storage", event => {

@@ -37,7 +37,7 @@
 <dialog id="help" aria-labelledby="helpTitle">
   <form method="dialog">
     <h2 id="helpTitle">Demo local</h2>
-    <p>Horarios guardados en hora de Santiago. El correo es obligatorio. En esta versión local todavía no se envían correos.</p>
+    <p>Horarios guardados en hora de Santiago. El correo es obligatorio. <span id="mailInfo">En esta versión local todavía no se envían correos.</span></p>
     <button class="primary">Entendido</button>
   </form>
 </dialog>
@@ -81,7 +81,7 @@
     </details>
     <p id="warning" role="alert"></p>
     <button id="save" class="primary">Crear alerta</button>
-    <small>Versión local · Aún no enviamos correos</small>
+    <small id="mailHint">Versión local · Aún no enviamos correos</small>
   </form>
 </dialog>
 <script>

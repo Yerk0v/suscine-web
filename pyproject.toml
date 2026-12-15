@@ -9,6 +9,7 @@ dependencies = [
     "playwright>=1.66.0",
     "pydantic>=2.11,<3",
     "pyjwt>=2.10,<3",
+    "python-dotenv>=1,<2",
 ]
 
 [project.scripts]
