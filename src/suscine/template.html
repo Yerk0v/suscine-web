@@ -3,17 +3,16 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Suscine · Cartelera</title>
-<link rel="icon" href="data:,">
+<link rel="icon" href="data:image/svg+xml,/*ICON*/">
 <style>/*STYLES*/</style>
 <main>
   <header>
-    <strong>Suscine</strong>
+    <strong><span aria-hidden="true"><!--LOGO--></span>Suscine</strong>
     <nav aria-label="Secciones">
       <button id="browse" aria-pressed="true">Cartelera</button>
       <button id="saved" aria-pressed="false">Mis alertas <span id="count"></span></button>
     </nav>
     <button class="info" id="about" aria-label="Información de la demo">i</button>
-    <button id="logout" hidden>Salir</button>
   </header>
   <p id="status" role="status"></p>
   <section id="catalog">
@@ -34,17 +33,6 @@
     <div id="alerts"></div>
   </section>
 </main>
-<dialog id="login" aria-labelledby="loginTitle">
-  <form id="signin">
-    <strong>Suscine</strong>
-    <h2 id="loginTitle">Ingresa a la cartelera</h2>
-    <label>Usuario<input id="user" autocomplete="username" value="suscine" required></label>
-    <label>Contraseña<input type="password" id="password" autocomplete="current-password" required></label>
-    <p id="loginError" role="alert"></p>
-    <button class="primary">Ingresar</button>
-    <small>Acceso local · Sesión de 30 minutos</small>
-  </form>
-</dialog>
 <dialog id="help" aria-labelledby="helpTitle">
   <form method="dialog">
     <h2 id="helpTitle">Demo local</h2>

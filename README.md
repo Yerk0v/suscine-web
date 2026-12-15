@@ -1,7 +1,7 @@
 # Suscine
 
 Suscine combines Cinemark Chile schedules from SQLite with [Cinépolis Chile
-exports](#cinépolis-chile-cli) in one authenticated local viewer. Use Python 3.12 and uv.
+exports](#cinépolis-chile-cli) in one local viewer. Use Python 3.12 and uv.
 
 ## Cinemark catalog
 
@@ -136,20 +136,24 @@ Use your own filenames after `--cinepolis`, separated by spaces. Omit that
 option for Cinemark alone. The server reads `data/suscine.db` when present.
 Use `--db PATH` to choose another file. Cinépolis also works without SQLite.
 
-Choose a local password at the terminal prompt, then open
-[Suscine on localhost](http://127.0.0.1:8080/) and sign in as `suscine`.
-For noninteractive use set `SUSCINE_PASSWORD` in the environment. Keep the
-password out of Git. Stop the server with Ctrl+C.
+Open [Suscine on localhost](http://127.0.0.1:8080/) to browse immediately.
+The homepage reads public listings from `/cartelera.json`. Anyone who can
+reach the viewer can read those listings. The browser receives no API
+credentials. Stop the server with Ctrl+C.
 
 **Todas** groups cards by chain. Select **Cinemark** or **Cinépolis** to
 narrow the search. Each simulated alert belongs to one chain, including when
 you select **Todos** under **Cines**. Create a separate alert for the other
-chain. Cinépolis uses generated artwork and displays **Formato sin informar**
+chain. Cinépolis displays **Formato sin informar**
 when no badge was present.
 
 ### Local API
 
-The HTML shell is public. Use HTTP Basic with the local account on
+For direct API access, set `SUSCINE_PASSWORD` in the server environment
+before starting it. With no password configured, the viewer works and token
+issuance is disabled. Keep credentials out of Git.
+
+Use HTTP Basic with username `suscine` on
 `POST /api/token` to obtain a signed JWT. Send it as a Bearer token on
 `GET /api/schedules`. For example, with the server running on port 8080,
 this command prompts for the password without putting it in shell history.
@@ -161,10 +165,10 @@ curl -fsS -H "Authorization: Bearer $token" http://127.0.0.1:8080/api/schedules
 unset token
 ```
 
-Tokens expire after 30 minutes or when the process restarts. The viewer keeps
-its token in memory. **Salir** reloads the tab and clears simulated alerts.
-A copied token remains valid until expiration or restart. This single-account
-demo uses HTTP on loopback only. Keep it local and avoid reusing passwords.
+Tokens expire after 30 minutes or when the process restarts. JWTs protect
+the API endpoint. The schedules themselves are public. The viewer has a
+fixed list of public fields so future private data stays out of the browser.
+Keep this HTTP demo on loopback.
 
 Pydantic checks each Cinépolis export and the combined response. The newest
 observation wins per cinema ID, movie slug and day. The feed returns a list
@@ -179,7 +183,7 @@ can return older data. Look for the separate `collection=ok`, `partial` or
 `failed` summary in the browser command's terminal to check collection health.
 A skipped movie keeps its previous confirmed observation.
 
-The page requests the authenticated schedule feed
+The page requests the public listings
 every 15 seconds. Each GET rereads the configured files in read-only mode.
 Replace a Cinépolis export at the same path to refresh its schedules. The selected movie shows its last confirmation
 time in Santiago. A failed read leaves the last view visible with a warning.
@@ -188,8 +192,12 @@ binds only to 127.0.0.1 and makes no requests to Cinemark.
 
 ### Movie posters and email preview
 
-Browser captures can include a poster URL from the matching movie card.
-For older schedules, use `uv run suscine --picker --output data/picker.json`
+Cinépolis captures include available poster URLs from the matching movie
+cards under **Horarios**. For an older export, run `suscine cinepolis`
+again with a date the site still offers and serve the new file.
+Only Chilean movie poster paths on `pimcore-content.cinepolis.com` are accepted.
+
+For older Cinemark schedules, use `uv run suscine --picker --output data/picker.json`
 to refresh the optional catalog beside the SQLite database. The viewer uses
 the movie URL to match posters. Both previews load available poster links
 directly in the browser and fall back to generated artwork offline or on error.

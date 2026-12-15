@@ -7,8 +7,8 @@ button { cursor: pointer; background: none; border: 0; padding: 0 }
 :focus-visible, .segments label:has(:focus-visible) { outline: 3px solid #659dff; outline-offset: 3px }
 header,nav,.toolbar,.pair,.segments { display: flex; align-items: center; gap: 16px }
 header { padding: 23px 0; border-bottom: 1px solid #37373e }
-strong { font-size: 27px; letter-spacing: -1.6px }
-strong::before { content:""; display:inline-block; background:repeating-linear-gradient(90deg,#ff825d 0 6px,transparent 6px 10px); width:26px; height:20px; transform:skew(-22deg); margin-right:9px }
+strong svg { width:1.55em; display:block }
+strong { display:flex; align-items:center; gap:7px; font-size: 27px; letter-spacing: -1.6px }
 nav { margin-left: auto; gap: clamp(12px,3vw,34px); font-weight: 600; font-size: 15px; color: #bbb9c2 }
 nav button[aria-pressed=true],nav button:hover,#count { color: #ff916c }
 .info { width: 25px; height: 25px; border-radius: 50%; border: 1px solid #898997; font: italic 700 16px Georgia; color: #dedbe1 }
@@ -20,6 +20,8 @@ input[type=search] { width: 250px; border-radius: 24px; border: 1px solid #42434
 input[type=search]::placeholder { color: #b9b7c0 }
 #movies { display:grid; grid-template-columns:repeat(auto-fill,minmax(195px,1fr)); gap:22px }
 .poster { width:100%; position:relative; isolation:isolate; aspect-ratio:2/3; border-radius:15px; overflow:hidden; background:#292831; text-align:left; box-shadow:inset 0 0 0 1px #ffffff22; container-type:inline-size }
+.poster[data-provider=cinepolis] { aspect-ratio:720/1022 }
+.poster small { position:absolute; bottom:8px; left:8px; padding:4px 8px; background:#121318ed; border-radius:7px; color:#fff3dc; font-weight:700; font-size:clamp(11px,7cqw,14px) }
 .poster img { object-fit:contain; background:#121318 }
 .poster b:not([hidden]) ~ img { visibility:hidden }
 .poster canvas,.poster img { position:absolute; inset:0; width:100%; height:100%; z-index:-1 }
@@ -46,7 +48,7 @@ legend { padding:0; margin-bottom:7px }
 #dates { margin-top:10px }
 #preferences .pair { flex-wrap:wrap }
 #preferences .pair label { flex-basis:145px }
-#signin input,select,input[type=date],input[type=email] { display:block; width:100%; height:44px; background:#fffaf2; border:1px solid #d3bea3; padding:7px; border-radius:9px; margin-top:4px; font-weight:400; font-size:16px }
+select,input[type=date],input[type=email] { display:block; width:100%; height:44px; background:#fffaf2; border:1px solid #d3bea3; padding:7px; border-radius:9px; margin-top:4px; font-weight:400; font-size:16px }
 #venues { display:flex; gap:7px; flex-wrap:wrap }
 #venues label { display:flex; align-items:center; gap:6px; cursor:pointer; background:#f3e4cf; padding:9px; border-radius:9px; font-weight:500 }
 input[type=checkbox] { accent-color:#201d1b; margin:0; width:16px; height:16px }
@@ -60,7 +62,7 @@ summary { cursor:pointer }
 .primary:disabled { opacity:.55; cursor:default }
 small { display:block; color:#675948; font-size:13px }
 form>small { margin-top:-10px; text-align:center }
-#loginError,#warning { margin:0; color:#a22c10; font-size:14px }
+#warning { margin:0; color:#a22c10; font-size:14px }
 #status,.muted { color:#cbc6c2 }
 #watches { margin-top:40px }
 #alerts { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr)); gap:16px }
@@ -73,7 +75,6 @@ form>small { margin-top:-10px; text-align:center }
   input[type=search] { width:100% }
   header { gap:10px; flex-wrap:wrap; padding:16px 0 }
   strong { font-size:21px }
-  strong::before { width:16px; height:16px }
   nav { font-size:13px }
   dialog { padding:20px 16px }
 }
@@ -82,13 +83,13 @@ form>small { margin-top:-10px; text-align:center }
 #chains button { border:1px solid #494954; border-radius:24px; padding:8px 14px; font-weight:600; font-size:14px }
 #chains [aria-pressed=true] { background:#ff916c; border-color:#ff916c; color:#171318 }
 #movies h2 { grid-column:1/-1; font-size:22px; margin-top:10px }
-#logout { color:#bbb9c2; font-size:14px }
 #chainName,.watch .chain { font-weight:700; color:#8e381b }
 #chainName { margin-bottom:-10px }
-#login { max-width:400px }
-#login::backdrop { background:#121318 }
 @media(max-width:400px) {
   #chains button { padding:8px 11px }
-  header:has(#logout:not([hidden])) nav { order:1; flex-basis:100%; margin:0 }
-  .info { margin-left:auto }
+}
+@media(max-width:350px) {
+  header { gap:6px }
+  strong { font-size:18px; gap:3px }
+  nav { gap:8px }
 }

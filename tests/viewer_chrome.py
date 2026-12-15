@@ -25,12 +25,9 @@ def page():
             "http://localhost/",
             lambda route: route.fulfill(content_type="text/html", body=render_page()),
         )
-        page.route("**/api/schedules", lambda route: route.fulfill(json=[MOVIE]))
-        page.route("**/api/token", lambda route: route.fulfill(json={"access_token": "test"}))
+        page.route("**/cartelera.json", lambda route: route.fulfill(json=[MOVIE]))
         page.clock.install()
         page.goto("http://localhost/")
-        page.fill("#password", "test")
-        page.click("#signin button")
         page.fill("#search", "angel")
         page.click(".poster")
         yield page
@@ -62,14 +59,14 @@ def test_refresh_recovers_and_updates_filters_without_resetting_draft(page):
     page.fill("#email", "demo@example.cl")
     page.select_option("#language", "Doblada")
     page.get_by_label("Cine Norte").check()
-    page.route("**/api/schedules", lambda route: route.fulfill(status=503))
+    page.route("**/cartelera.json", lambda route: route.fulfill(status=503))
     page.clock.fast_forward(15000)
     expect(page.locator("#status")).to_contain_text("No pudimos actualizar")
     expect(page.locator("#times")).to_contain_text("18:00")
 
     updated = {**MOVIE, "times": [["19:00", "2D", "Doblada"]]}
     other = {**MOVIE, "cinema": "Cine Sur", "times": [["20:00", "XD 3D", "Doblada"]]}
-    page.route("**/api/schedules", lambda route: route.fulfill(json=[updated, other]))
+    page.route("**/cartelera.json", lambda route: route.fulfill(json=[updated, other]))
     page.clock.fast_forward(15000)
     expect(page.locator("#status")).to_be_empty()
     expect(page.locator("#email")).to_have_value("demo@example.cl")
@@ -81,13 +78,9 @@ def test_refresh_recovers_and_updates_filters_without_resetting_draft(page):
     expect(page.locator("#times b")).to_have_text(["20:00"])
 
 
-def test_expired_session_keeps_draft_and_chain_filters_separate(page):
+def test_public_viewer_keeps_draft_and_chain_filters_separate(page):
+    expect(page.locator('input[type="password"]')).to_have_count(0)
     page.fill("#email", "demo@example.cl")
-    page.route("**/api/schedules", lambda route: route.fulfill(status=401), times=1)
-    page.clock.fast_forward(15000)
-    expect(page.locator("#login")).to_be_visible()
-    page.keyboard.press("Escape")
-    expect(page.locator("#login")).to_be_visible()
     other = {
         **MOVIE,
         "chain": "cinepolis",
@@ -95,9 +88,9 @@ def test_expired_session_keeps_draft_and_chain_filters_separate(page):
         "cinema": "La Reina",
         "times": [["00:00", None, "Español"]],
     }
-    page.route("**/api/schedules", lambda route: route.fulfill(json=[MOVIE, other]))
-    page.fill("#password", "test")
-    page.click("#signin button")
+    page.route("**/cartelera.json", lambda route: route.fulfill(json=[MOVIE, other]))
+    page.clock.fast_forward(15000)
+    expect(page.locator("#chains")).to_be_visible()
     expect(page.locator("#email")).to_have_value("demo@example.cl")
     expect(page.locator("#venues")).not_to_contain_text("La Reina")
     page.click("#close")
@@ -109,5 +102,3 @@ def test_expired_session_keeps_draft_and_chain_filters_separate(page):
     expect(page.locator("#times")).to_contain_text("00:00 · Formato sin informar · Español")
     page.click("#save")
     expect(page.locator(".watch")).to_contain_text("Cinépolis")
-    page.click("#logout")
-    expect(page.locator("#login")).to_be_visible()

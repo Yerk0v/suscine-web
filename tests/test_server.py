@@ -23,6 +23,7 @@ def request(
     method: str = "GET",
     authorization: str | None = None,
     exports: tuple[Path, ...] = (),
+    auth: Auth | None = AUTH,
 ) -> tuple[int, bytes, bytes]:
     """Exercise HTTP parsing and serialization without opening a network port."""
     if authorization is None:
@@ -35,7 +36,7 @@ def request(
     output = BytesIO()
     connection.sendall.side_effect = output.write
     ScheduleHandler(
-        connection, ("127.0.0.1", 1), Mock(), database=database, auth=AUTH, exports=list(exports)
+        connection, ("127.0.0.1", 1), Mock(), database=database, auth=auth, exports=list(exports)
     )
     headers, body = output.getvalue().split(b"\r\n\r\n", 1)
     return int(headers.split()[1]), headers, body
@@ -45,7 +46,9 @@ def test_routes_do_not_create_or_serve_database(tmp_path: Path):
     database = tmp_path / "private.db"
     status, headers, page = request(database, "/")
     assert status == 200 and b"text/html" in headers
-    assert b"let captures = null;" in page and b"/api/schedules" in page
+    assert b"let captures = null;" in page and b"/cartelera.json" in page
+    assert b"/api/token" not in page and b"Authorization" not in page
+    assert b"<svg" in page and b"/*ICON*/" not in page
     assert b"function posterArt(" in page and b"function dateWindow(" in page
     assert b"/*STYLES*/" not in page and b"/*SCRIPT*/" not in page
     assert request(database, "/private.db")[0] == 404
@@ -198,6 +201,18 @@ def test_cinepolis_feed_preserves_sessions_and_checks_scope(tmp_path):
     first, second = json.loads(feed()[2])
     assert (first["chain"], second["chain"]) == ("cinemark", "cinepolis")
     assert first["url"] != second["url"]
+    status, _, public = request(db, "/cartelera.json", authorization="", exports=(path,), auth=None)
+    assert status == 200 and len(json.loads(public)) == 2
+    assert request(db, "/api/token", "POST", BASIC, auth=None)[0] == 403
+    assert request(db, "/api/schedules", authorization="", auth=None)[0] == 401
+    poster = "https://pimcore-content.cinepolis.com/assets/Chile/Tickets/Movies/Test/Es/720.jpg"
+    capture["movies"][0]["poster_url"] = poster
+    path.write_text(json.dumps(capture))
+    assert json.loads(feed()[2])[1]["poster_url"] == poster
+    capture["movies"][0]["poster_url"] = "https://example.org/movie.jpg"
+    path.write_text(json.dumps(capture))
+    assert feed()[0] == 503
+    del capture["movies"][0]["poster_url"]
     for field, invalid in [
         ("cinema", "Other"),
         ("local_date", "2026-12-17"),

@@ -6,7 +6,6 @@ const editor = byId("editor");
 const alerts = new Map();
 const chainNames = {cinemark: "Cinemark", cinepolis: "Cinépolis"};
 let chain = "";
-let token;
 let movie;
 let editing;
 let nextId = 1;
@@ -65,6 +64,7 @@ function showMovies() {
         seen.add(record.url);
         const button = document.createElement("button");
         button.className = "poster";
+        button.dataset.provider = record.chain || "cinemark";
         button.setAttribute("aria-label", record.title);
         const [name, ...subtitle] = record.title.split(": ");
         const heading = element("b", name);
@@ -78,7 +78,12 @@ function showMovies() {
             image.alt = "";
             image.loading = "lazy";
             image.referrerPolicy = "no-referrer";
-            image.onload = () => { heading.hidden = true; };
+            image.onload = () => {
+                heading.hidden = true;
+                if (/\bInfinity Vision$/i.test(record.title)) {
+                    button.append(element("small", "Infinity Vision"));
+                }
+            };
             image.onerror = () => image.remove();
             image.src = posters.get(record.url);
             button.append(image);
@@ -297,48 +302,9 @@ byId("about").onclick = () => byId("help").showModal();
 byId("browse").onclick = () => showSaved(false);
 byId("saved").onclick = () => showSaved(true);
 
-const login = byId("login");
-login.oncancel = event => event.preventDefault();
-byId("logout").onclick = () => location.reload();
-byId("signin").onsubmit = async event => {
-    event.preventDefault();
-    const submit = event.target.querySelector("button");
-    submit.disabled = true;
-    try {
-        const credentials = byId("user").value + ":" + byId("password").value;
-        const encoded = btoa(String.fromCharCode(...new TextEncoder().encode(credentials)));
-        const response = await fetch("/api/token", {
-            method: "POST", credentials: "omit", headers: {Authorization: "Basic " + encoded}
-        });
-        if (response.status === 401) {
-            byId("loginError").textContent = "Usuario o contraseña incorrectos.";
-            return;
-        }
-        if (!response.ok) throw new Error("Sign-in unavailable");
-        token = (await response.json()).access_token;
-        byId("loginError").textContent = "";
-        login.close();
-        byId("logout").hidden = false;
-        refresh();
-    } catch {
-        byId("loginError").textContent = "No pudimos iniciar sesión. Inténtalo de nuevo.";
-    } finally {
-        byId("password").value = "";
-        submit.disabled = false;
-    }
-};
-
 async function refresh() {
     try {
-        const response = await fetch("/api/schedules", {
-            cache: "no-store", headers: {Authorization: "Bearer " + token}
-        });
-        if (response.status === 401) {
-            token = null;
-            byId("loginError").textContent = "Tu sesión venció. Vuelve a ingresar.";
-            login.showModal();
-            return;
-        }
+        const response = await fetch("/cartelera.json", {cache: "no-store"});
         if (!response.ok) throw new Error("Database unavailable");
         const records = await response.json();
         if (JSON.stringify(records) !== JSON.stringify(captures)) {
@@ -355,14 +321,14 @@ async function refresh() {
             ? "No pudimos actualizar. Mostramos la última cartelera guardada."
             : "No pudimos cargar la cartelera. Reintentaremos en 15 segundos.";
     } finally {
-        if (token) setTimeout(refresh, 15000);
+        setTimeout(refresh, 15000);
     }
 }
 
 showAlerts();
 if (captures === null) {
     byId("status").textContent = "Cargando cartelera…";
-    login.showModal();
+    refresh();
 } else {
     showMovies();
 }
