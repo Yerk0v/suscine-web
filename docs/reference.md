@@ -549,3 +549,31 @@ cinemas. Both would need a shared durable store.
 ## Contributing
 
 Use [Conventional Commits 1.0.0](https://www.conventionalcommits.org/en/v1.0.0/) for new commits and PR titles. See the [repository workflow](../AGENTS.md) for examples, local checks and owner review.
+
+### Database maintenance
+
+Run a preview periodically, for example once a month. Use the database
+that your viewer and worker share. The default Python location is
+`data/suscine.db`. For Compose use `--db data/compose/suscine.db`.
+
+```bash
+uv run suscine cleanup --db data/compose/suscine.db
+```
+
+The preview opens existing files read-only and prints counts. Before applying
+changes, stop the worker and viewer, back up both SQLite files together in
+a private location and check the preview. Repeat the command with `--apply`
+only when you intend to permanently remove those records.
+
+- Keep the previous 30 calendar days in Santiago, today and future dates.
+  Set `--keep-days` to 1–3650 to change the history window. Records on
+  the cutoff date stay.
+- Remove older schedules, events and dated alerts whose last day is
+  before the cutoff. Expired unconfirmed alerts are eligible immediately
+  after the 24-hour confirmation window. Confirmed any-date alerts stay.
+- Keep the cinema names needed for **Todos**. Keep delivery records that
+  still provide a private link to a live alert. Once the alert is canceled,
+  a later cleanup can remove those old receipts.
+
+SQLite reuses freed pages. The database file may stay the same size.
+Cleanup runs only on request. It does not send email or contact cinemas.

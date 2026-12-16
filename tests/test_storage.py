@@ -176,3 +176,27 @@ def test_cinepolis_cli_direct_save_and_export(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr("sys.argv", ["suscine", "store", str(export), "--db", str(database)])
     assert main() == 0
     assert json.loads(capsys.readouterr().out)["skipped"] == ["https://cinepolis.com/cl#demo"]
+
+
+def test_cleanup_preview_and_retention_boundary(tmp_path, monkeypatch, capsys):
+    from datetime import UTC, datetime
+
+    from suscine.maintenance import cleanup
+    from suscine.storage import monitored_venues
+
+    database = tmp_path / "test.db"
+    monkeypatch.setattr("sys.argv", ["suscine", "cleanup", "--db", str(database)])
+    assert main() == 0
+    assert json.loads(capsys.readouterr().out)["mode"] == "preview"
+    assert not list(tmp_path.iterdir())
+    save_capture(database, *parse_capture(snapshot(12, "13:00")))
+    save_capture(database, *parse_capture(snapshot(13, "14:00")))
+    now = datetime(2027, 1, 13, 15, tzinfo=UTC)
+    assert cleanup(database, now, apply=True)["schedules"] == 0
+    with pytest.raises(ValueError):
+        cleanup(database, now, keep_days=0, apply=True)
+    assert len(read_schedules(database)) == 1
+    report = cleanup(database, now, keep_days=29, apply=True)
+    assert report["events"] == report["schedules"] == 1
+    assert monitored_venues(database)["cinemark"] == {"Cinemark Test"}
+    assert cleanup(database, now, keep_days=29, apply=True)["schedules"] == 0

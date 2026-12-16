@@ -109,6 +109,12 @@ To run Cinépolis without opening windows on your desktop, use the
 [Docker worker](docs/reference.md#docker-worker). It runs Chromium on a
 virtual Linux display and can share the local viewer’s SQLite files.
 
+## Review stored data
+
+Run `uv run suscine cleanup` to preview expired records without changing
+them. See [database maintenance](docs/reference.md#database-maintenance)
+for the retention rules and the Compose database path.
+
 ## Learn more
 
 - [Command reference](docs/reference.md) covers SQLite, the local API, offline previews and tests.

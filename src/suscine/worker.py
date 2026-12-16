@@ -22,7 +22,7 @@ from suscine.cinepolis import cinema_session, collect
 from suscine.diff import parse_capture
 from suscine.mail import Mail
 from suscine.notify import notify
-from suscine.storage import DEFAULT_DB, read_schedules, save_capture
+from suscine.storage import DEFAULT_DB, monitored_venues, save_capture
 from suscine.subscriptions import confirmed_alerts
 
 
@@ -43,8 +43,7 @@ def plan(database: Path, today: date, days: int) -> list[Lookup]:
     watches = confirmed_alerts(database.with_suffix(".subscriptions.db"))
     known = {"cinemark": set(), "cinepolis": set()}
     if database.exists() and any(w.cinemas == [""] for w in watches):
-        for row in read_schedules(database):
-            known[row["chain"]].add(row["cinema"])
+        known = monitored_venues(database)
 
     jobs = set()
     for watch in watches:

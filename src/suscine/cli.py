@@ -133,6 +133,11 @@ def log_collection(result: dict) -> None:
 
 
 def main() -> int:
+    if sys.argv[1:2] == ["cleanup"]:
+        from suscine.maintenance import main as cleanup
+
+        return cleanup(sys.argv[2:])
+
     if sys.argv[1:2] == ["discover"]:
         from playwright.sync_api import Error
 
