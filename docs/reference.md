@@ -215,8 +215,11 @@ uv run suscine notify --port 8080 --send  # send matching alerts
 
 The first capture establishes a baseline. Only subsequent additions
 observed after confirmation qualify. A screening must still appear in the
-saved schedule and start in the future. Overlapping alerts produce one
-message per email address and event. Cancellation revokes the links and
+saved schedule and start in the future. Each run groups new showtimes into
+one email per matching alert, sorted by date, cinema, language and format.
+Preview and worker counts refer to emails. When alerts overlap for one
+address, the earliest confirmed matching alert gets the shared showtime.
+Each email manages only its own alert. Cancellation revokes the links and
 removes the subscription. The delivery history retains a recipient digest
 and event ID for deduplication. Failed sends can be retried by running
 the command again. An interruption between SMTP acceptance and the SQLite

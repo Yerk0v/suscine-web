@@ -66,7 +66,7 @@ def test_mail_delivery_and_cancellation(tmp_path):
     change_alert(path, "POST", "", WATCH.model_copy(update={"email": "pending@example.cl"}), mail)
     assert notify(database, 8080) == 0
     capture(database, "11:00", "12:00", "13:00")
-    assert notify(database, 8080) == 2
+    assert notify(database, 8080) == 1
     capture(database, "11:00", "12:00")
     mail.send.side_effect = OSError()
     with pytest.raises(OSError):
@@ -161,3 +161,66 @@ def test_html_and_plain_text_have_the_same_confirmation_links(tmp_path):
     assert f'href="{manage}"' in html
     assert "&lt;Test&gt; &amp; Film" in html and "<Test>" not in html
     assert poster in html
+
+
+def test_grouped_delivery_retry_and_private_links(tmp_path):
+    database = tmp_path / "test.db"
+    path = database.with_suffix(".subscriptions.db")
+    mail = Mock()
+    capture(database)
+    recipients = [WATCH.email, "second@example.cl"]
+    for email in recipients:
+        change_alert(path, "POST", "", WATCH.model_copy(update={"email": email}), mail)
+        challenge = mail.send.call_args.args[2].split("&confirmar=")[1].split()[0]
+        assert change_alert(path, "CONFIRM", challenge, None)
+    mail.reset_mock()
+
+    hours = [f"{hour:02}:00" for hour in range(1, 22)]
+    capture(database, *hours)
+    assert notify(database, 8080, verified=set()) == 0
+    assert notify(database, 8080) == 2
+    mail.send.side_effect = [None, OSError()]
+    with pytest.raises(OSError):
+        notify(database, 8080, mail)
+    assert notify(database, 8080) == 1
+    mail.send.side_effect = None
+    assert notify(database, 8080, mail) == 1
+    assert notify(database, 8080, mail) == 0
+    assert [call.args[0] for call in mail.send.call_args_list] == recipients + [recipients[1]]
+    for call in [mail.send.call_args_list[0], mail.send.call_args_list[-1]]:
+        email, subject, body = call.args
+        assert subject == "Suscine · 21 nuevas funciones"
+        html = call.kwargs["html"]
+        for content in (body, html):
+            assert " · ".join(hours) in content
+            assert content.count("La Reina") == 1
+        alias = body.split("#alerta=")[1].strip()
+        assert html.count(alias) == 1
+        assert change_alert(path, "GET", alias, None)["email"] == email
+
+    capture(database, *hours, "22:00")
+    assert notify(database, 8080, mail) == 2
+    _, subject, body = mail.send.call_args.args
+    assert subject == "Suscine · Nueva función"
+    assert "22:00" in body and "21:00" not in body
+
+
+def test_schedule_keeps_dates_cinemas_and_formats_separate():
+    from suscine.notify import schedule_text
+
+    def screening(day, cinema, language, fmt, hour):
+        return dict(local_date=day, cinema=cinema, language=language, format=fmt, local_time=hour)
+
+    events = [
+        screening("2026-12-24", "Norte", "Español", None, "12:00"),
+        screening("2026-12-23", "Sur", "Subtitulada", "3D", "20:00"),
+        screening("2026-12-23", "Sur", "Subtitulada", "2D", "20:00"),
+        screening("2026-12-23", "Sur", "Subtitulada", "3D", "13:00"),
+        screening("2026-12-23", "Norte", "Español", "3D", "19:00"),
+    ]
+    assert schedule_text(events) == (
+        "23-12-2026 · Norte\nEspañol · 3D\n19:00\n\n"
+        "23-12-2026 · Sur\nSubtitulada · 2D\n20:00\n\n"
+        "23-12-2026 · Sur\nSubtitulada · 3D\n13:00 · 20:00\n\n"
+        "24-12-2026 · Norte\nEspañol\n12:00"
+    )

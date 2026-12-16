@@ -210,12 +210,15 @@ def test_confirm_and_cancel_by_email(tmp_path):
             page.get_by_role("button", name="Editar", exact=True).click()
             assert not page.locator("#email").is_editable()
             page.click("#close")
-            capture("15:00", "19:00")
+            capture("15:00", "19:00", "21:00")
             assert notify(database, server.server_port, mail) == 1
             assert notify(database, server.server_port, mail) == 0
             page.goto("about:blank")
             page.set_content(mail.send.call_args.kwargs["html"])
-            expect(page.locator("body")).to_contain_text("19:00")
+            expect(page.locator("body")).to_contain_text("2 nuevas funciones")
+            expect(page.locator("body")).to_contain_text("19:00 · 21:00")
+            page.set_viewport_size({"width": 360, "height": 760})
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
             page.get_by_text("Editar o cancelar mi alerta").click()
             expect(page.locator(".watch")).to_have_count(1)
             page.get_by_role("button", name="Cancelar alerta").click()
