@@ -1,6 +1,7 @@
 import base64
 import json
 import time
+from datetime import UTC, date, datetime
 from io import BytesIO
 from pathlib import Path
 from unittest.mock import Mock
@@ -326,3 +327,33 @@ def test_viewer_handles_empty_compose_database_and_separate_venue_cache(tmp_path
     (tmp_path / "cinepolis.venues.json").write_text('["La Reina"]')
     (tmp_path / "cinemark.venues.json").write_text("invalid")
     assert json.loads(request(db, "/cines.json")[2]) == {"cinepolis": ["La Reina"]}
+
+
+def test_probes_are_read_only_and_hide_storage_details(tmp_path):
+    db = tmp_path / "private.db"
+    for path in ("/healthz", "/readyz"):
+        status, headers, _ = request(db, path, auth=None)
+        assert status == 200
+        assert b"no-store" in headers
+    assert not list(tmp_path.iterdir())
+    missing = tmp_path / "missing.json"
+    status, _, body = request(db, "/readyz", exports=(missing,))
+    assert status == 503 and json.loads(body) == {"status": "unavailable"}
+    assert request(db, "/healthz", exports=(missing,))[0] == 200
+    save_capture(db, "Test", date.today(), datetime.now(UTC), {})
+    assert request(db, "/readyz")[0] == 200
+    assert request(tmp_path / "missing" / "test.db", "/readyz")[0] == 503
+
+
+def test_request_logs_exclude_paths_queries_and_secrets(tmp_path, capsys):
+    db = tmp_path / "private.db"
+    _, headers, _ = request(db, "/?token=secret-example", authorization="Bearer secret-example")
+    assert b"X-Content-Type-Options: nosniff" in headers
+    assert b"Referrer-Policy: no-referrer" in headers
+    assert b"X-Frame-Options: DENY" in headers
+    assert b"Python" not in headers
+    request(db, "/secret-example", method="UNSUPPORTED")
+    request(db, "/subscriptions", headers="X-Subscription-Token: secret-example\r\n")
+    logs = capsys.readouterr().err
+    assert "secret-example" not in logs and "127.0.0.1" not in logs
+    assert "method=GET http=200" in logs

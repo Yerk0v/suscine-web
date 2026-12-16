@@ -208,3 +208,17 @@ def test_picker_associates_only_validated_poster_links():
     assert first["poster_url"].endswith("HO123.jpg&w=640&q=75")
     assert second["poster_url"] == "https://cdn.cinemark.cl/content/posters/HO456.jpg"
     assert "poster_url" not in third
+
+
+def test_server_port_environment_and_override(monkeypatch):
+    from unittest.mock import Mock
+
+    serve = Mock()
+    monkeypatch.setattr("suscine.server.serve", serve)
+    monkeypatch.setenv("PORT", "8181")
+    monkeypatch.setattr(sys, "argv", ["suscine", "serve"])
+    assert main() == 0
+    assert serve.call_args.args[1] == 8181
+    monkeypatch.setattr(sys, "argv", ["suscine", "serve", "--port", "8081"])
+    assert main() == 0
+    assert serve.call_args.args[1] == 8081
