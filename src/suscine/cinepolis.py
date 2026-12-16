@@ -9,7 +9,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from playwright.sync_api import Error, Page, TimeoutError, sync_playwright
 
-from suscine.browser import MONTHS, SANTIAGO, launch_browser, open_public_page
+from suscine.browser import MONTHS, SANTIAGO, DateUnavailable, launch_browser, open_public_page
 
 HOME = "https://cinepolis.com/cl"
 DATES = ".mf-schedules-date-item"
@@ -121,10 +121,6 @@ def first_listed_day(labels: list[str], today: date) -> date:
 
 class EmptyListing(ValueError):
     """No date tabs were available. This is not a confirmed empty day."""
-
-
-class DateUnavailable(ValueError):
-    """The selected venue does not list this day."""
 
 
 def select_cinema(page: Page, cinema: str) -> str:

@@ -1,9 +1,9 @@
-"""Read one date and cinema through Cinemark's public browser UI."""
+"""Read cinema schedules through Cinemark's public browser UI."""
 
 import os
 import re
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, date, datetime
 from zoneinfo import ZoneInfo
@@ -19,6 +19,10 @@ PICKER_CINEMA = ".mui-24w7dq"
 PICKER_CINEMA_LABEL = "Estás viendo las películas del cine"
 NO_SHOWTIMES = "En este cine no tenemos funciones que cumplan con tu criterio de búsqueda."
 MONTHS = "ENE FEB MAR ABR MAY JUN JUL AGO SEP OCT NOV DIC".split()
+
+
+class DateUnavailable(ValueError):
+    """The selected venue does not list this day."""
 
 
 class AccessBlocked(ValueError):
@@ -109,7 +113,7 @@ def select_picker_cinema(page, cinema: str) -> None:
 
 
 @contextmanager
-def movie_step(page, action: str) -> Iterator[None]:
+def movie_step(page, action: str, *, missing_date: bool = False) -> Iterator[None]:
     from playwright.sync_api import TimeoutError
 
     try:
@@ -124,7 +128,8 @@ def movie_step(page, action: str) -> Iterator[None]:
             if style:
                 dates[index] += f" ({style})"
         offered = ", ".join(dates) or "no date tabs found"
-        raise ValueError(f"Timed out trying to {action}. Calendar: {offered}") from None
+        error = DateUnavailable if missing_date and dates else ValueError
+        raise error(f"Timed out trying to {action}. Calendar: {offered}") from None
 
 
 # Keep node references in the page so consecutive days can share identical times.
@@ -163,7 +168,7 @@ def select_date(page, day: date, cinema: str):
         label += r"|^\s*HOY\s*$"
     target = tabs.filter(has_text=re.compile(label, re.IGNORECASE))
 
-    with movie_step(page, f"find {day} on the movie page"):
+    with movie_step(page, f"find {day} on the movie page", missing_date=True):
         target.wait_for(state="visible")
     active = page.locator('[aria-selected="true"], [aria-pressed="true"]')
     if not tabs.and_(active).count():
@@ -258,58 +263,83 @@ def movie_candidates(page, slug: str | None, limit: int | None) -> list[dict]:
     return movies[:limit]
 
 
-def collect_schedule(
-    cinema: str, limit: int | None, day: date, slug: str | None = None, *, headless: bool = False
-) -> dict:
-    try:
-        from playwright.sync_api import Error, TimeoutError, sync_playwright
-    except ImportError:
-        raise ValueError("Run with uv run --with 'playwright>=1.51,<2' suscine --browser") from None
+@contextmanager
+def picker_session(cinema: str, day: date, *, headless: bool):
+    from playwright.sync_api import Error, sync_playwright
 
-    picker_url = f"{PICKER_URL}?date={day.isoformat()}"
-    results = []
     try:
         with sync_playwright() as playwright:
             browser = launch_browser(playwright, headless=headless)
-            context = browser.new_context(timezone_id="America/Santiago")
-            page = context.new_page()
-            page.set_default_timeout(8_000)
-            open_public_page(page, picker_url)
-            select_picker_cinema(page, cinema)
-            if not slug or (limit and limit > 1):
-                try:
-                    page.locator('a[href*="/pelicula/"]').first.wait_for(state="visible")
-                except TimeoutError:
-                    if not slug:
-                        raise ValueError("No movie links appeared in the picker") from None
-            movies = movie_candidates(page, slug, limit)
-            for index, movie in enumerate(movies):
-                open_public_page(page, movie["url"])
-                if movie["title"] is None:
-                    headings = page.locator("h1:visible").all_inner_texts()
-                    if len(headings) == 1:
-                        movie["title"] = headings[0].strip() or None
-                name = movie["title"] or slug
-                if not headless:
-                    print(f"[{index + 1}/{len(movies)}] {name}", file=sys.stderr)
-                try:
-                    results.append(read_movie(page, movie, cinema, day))
-                except (TimeoutError, ValueError) as exc:
-                    reason = (
-                        "Movie page timed out outside the schedule checks"
-                        if isinstance(exc, TimeoutError)
-                        else str(exc)
-                    )
-                    results.append(
-                        {**movie, "screenings": None, "status": "unknown", "reason": reason}
-                    )
-            browser.close()
+            try:
+                page = browser.new_page(timezone_id=SANTIAGO.key)
+                page.set_default_timeout(8_000)
+                open_public_page(page, f"{PICKER_URL}?date={day.isoformat()}")
+                select_picker_cinema(page, cinema)
+                yield page
+            finally:
+                browser.close()
     except Error as exc:
         raise ValueError(f"Browser run stopped: {exc.message.splitlines()[0]}") from None
+
+
+def open_movie(page, movie: dict) -> None:
+    open_public_page(page, movie["url"])
+    if movie["title"] is None:
+        headings = page.locator("h1:visible").all_inner_texts()
+        if len(headings) == 1:
+            movie["title"] = headings[0].strip() or None
+
+
+def capture(cinema: str, day: date, results: list[dict], source_url: str) -> dict:
     return {
-        "source_url": picker_url,
+        "source_url": source_url,
         "observed_at": datetime.now(UTC).isoformat(),
         "capture_scope": {"cinema": cinema, "date": day.isoformat()},
         "source_kind": "browser",
         "movies": results,
     }
+
+
+@contextmanager
+def movie_session(cinema: str, slug: str, first_day: date) -> Iterator[Callable[[date], dict]]:
+    """Keep one movie page open while the worker checks its date tabs."""
+    with picker_session(cinema, first_day, headless=True) as page:
+        movie = movie_candidates(page, slug, 1)[0]
+        open_movie(page, movie)
+
+        def read(day: date) -> dict:
+            result = read_movie(page, movie, cinema, day)
+            return capture(cinema, day, [result], movie["url"])
+
+        yield read
+
+
+def collect_schedule(
+    cinema: str, limit: int | None, day: date, slug: str | None = None, *, headless: bool = False
+) -> dict:
+    from playwright.sync_api import TimeoutError
+
+    results = []
+    with picker_session(cinema, day, headless=headless) as page:
+        if not slug or (limit and limit > 1):
+            try:
+                page.locator('a[href*="/pelicula/"]').first.wait_for(state="visible")
+            except TimeoutError:
+                if not slug:
+                    raise ValueError("No movie links appeared in the picker") from None
+        movies = movie_candidates(page, slug, limit)
+        for index, movie in enumerate(movies):
+            open_movie(page, movie)
+            name = movie["title"] or slug
+            if not headless:
+                print(f"[{index + 1}/{len(movies)}] {name}", file=sys.stderr)
+            try:
+                results.append(read_movie(page, movie, cinema, day))
+            except (TimeoutError, ValueError) as exc:
+                reason = (
+                    "Movie page timed out outside the schedule checks"
+                    if isinstance(exc, TimeoutError)
+                    else str(exc)
+                )
+                results.append({**movie, "screenings": None, "status": "unknown", "reason": reason})
+    return capture(cinema, day, results, f"{PICKER_URL}?date={day.isoformat()}")

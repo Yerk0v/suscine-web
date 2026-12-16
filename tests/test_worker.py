@@ -19,7 +19,7 @@ CINEPOLIS = "https://cinepolis.com/cl#example"
 @pytest.fixture
 def db(tmp_path, monkeypatch):
     # No real network access or credentials in worker tests.
-    for name in ("collect", "collect_schedule"):
+    for name in ("collect", "collect_schedule", "movie_session", "cinema_session"):
         monkeypatch.setattr(worker, name, Mock(side_effect=AssertionError("Unexpected lookup")))
     monkeypatch.setattr(worker.time, "sleep", Mock())
     monkeypatch.setattr(worker.Mail, "load", Mock(side_effect=AssertionError("Unexpected Gmail")))
@@ -212,3 +212,57 @@ def test_cinepolis_reuses_session_and_keeps_other_dates(db, monkeypatch):
     assert not worker.cycle(db, 7, 8000, None)
     assert session.call_count == 2
     assert read_schedules(db) == saved
+
+
+def test_cinemark_groups_by_cinema_and_movie_and_skips_missing_days(db, monkeypatch):
+    from contextlib import contextmanager
+
+    last = DAY + timedelta(days=2)
+    for url in (CINEMARK, CINEMARK + "-two"):
+        subscribe(db, mode="range", to=str(last), chain="cinemark", url=url, cinemas=["A", "B"])
+
+    sessions = []
+
+    @contextmanager
+    def session(cinema, slug, first):
+        sessions.append((cinema, slug, first))
+
+        def read(day):
+            if day == DAY + timedelta(days=1):
+                raise worker.DateUnavailable()
+            data = capture(cinema, day, "12:00", cinemark=True)
+            data["movies"][0]["url"] = f"https://www.cinemark.cl/pelicula/{slug}"
+            return data
+
+        yield read
+
+    monkeypatch.setattr(worker, "movie_session", session)
+    assert not worker.cycle(db, 7, 8000, None)
+    assert sessions == [(c, s, DAY) for c in ["A", "B"] for s in ["example", "example-two"]]
+    assert worker.time.sleep.call_count == 11
+    saved = read_schedules(db)
+    assert len(saved) == 8
+    assert {row["date"] for row in saved} == {str(DAY), str(last)}
+
+
+def test_cinemark_failure_keeps_verified_day_and_defers_chain(db, monkeypatch):
+    from contextlib import nullcontext
+
+    subscribe(
+        db,
+        mode="range",
+        to=str(DAY + timedelta(days=2)),
+        chain="cinemark",
+        url=CINEMARK,
+        cinemas=["A", "B"],
+    )
+    read = Mock(side_effect=[capture("A", DAY, "12:00", cinemark=True), AccessBlocked()])
+    session = Mock(return_value=nullcontext(read))
+    monkeypatch.setattr(worker, "movie_session", session)
+    notify = Mock(return_value=0)
+    monkeypatch.setattr(worker, "notify", notify)
+    assert not worker.cycle(db, 7, 8000, None)
+    session.assert_called_once_with("A", "example", DAY)
+    assert read.call_count == 2
+    assert len(read_schedules(db)) == 1
+    notify.assert_called_once_with(db, 8000, None, verified={(CINEMARK, "A", str(DAY))})

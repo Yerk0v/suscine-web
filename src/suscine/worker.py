@@ -9,9 +9,16 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from suscine.browser import SANTIAGO, AccessBlocked, BrowserStartError, collect_schedule
+from suscine.browser import (
+    SANTIAGO,
+    AccessBlocked,
+    BrowserStartError,
+    DateUnavailable,
+    collect_schedule,
+    movie_session,
+)
 from suscine.captures import CinepolisCapture
-from suscine.cinepolis import DateUnavailable, cinema_session, collect
+from suscine.cinepolis import cinema_session, collect
 from suscine.diff import parse_capture
 from suscine.mail import Mail
 from suscine.notify import notify
@@ -62,7 +69,8 @@ def check(database: Path, job: Lookup, result: dict | None = None) -> dict:
             result = collect(job.cinema, job.day)
         capture = CinepolisCapture.model_validate_json(json.dumps(result), strict=True).as_capture()
     else:
-        result = collect_schedule(job.cinema, 1, job.day, job.slug, headless=True)
+        if result is None:
+            result = collect_schedule(job.cinema, 1, job.day, job.slug, headless=True)
         capture = parse_capture(result)
     cinema, day, _, movies = capture
     if (cinema, day) != (job.cinema, job.day) or (
@@ -79,10 +87,10 @@ def cycle(database: Path, days: int, port: int, mail: Mail | None) -> bool:
     verified = set()
     attempted = failed = added = 0
 
-    # Only Cinépolis exposes multiple dates on a single venue page.
-    batches: dict[Lookup | str, list[Lookup]] = {}
+    # Cinépolis lists all movies together, Cinemark has a separate page per movie.
+    batches: dict[tuple[str, str, str], list[Lookup]] = {}
     for job in jobs:
-        key = job.cinema if job.chain == "cinepolis" else job
+        key = (job.chain, job.cinema, job.slug)
         batches.setdefault(key, []).append(job)
 
     for targets in batches.values():
@@ -94,7 +102,12 @@ def cycle(database: Path, days: int, port: int, mail: Mail | None) -> bool:
             time.sleep(10)
         try:
             attempted += 1
-            session = cinema_session(job.cinema) if len(targets) > 1 else nullcontext(None)
+            if len(targets) == 1:
+                session = nullcontext(None)
+            elif chain == "cinemark":
+                session = movie_session(job.cinema, job.slug, job.day)
+            else:
+                session = cinema_session(job.cinema)
             with session as read:
                 for index, job in enumerate(targets):
                     if index:
