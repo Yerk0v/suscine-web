@@ -22,3 +22,6 @@ data/
 
 # Optional local Gmail override for Compose
 compose.override.yaml
+
+*.worker.json
+*.worker.json.tmp

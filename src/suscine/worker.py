@@ -4,22 +4,28 @@ import argparse
 import json
 import sqlite3
 import time
-from contextlib import nullcontext
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+from itertools import groupby
 from pathlib import Path
 
 from suscine.browser import (
     SANTIAGO,
-    AccessBlocked,
     BrowserStartError,
     DateUnavailable,
-    collect_schedule,
     movie_session,
 )
 from suscine.captures import CinepolisCapture
-from suscine.cinepolis import cinema_session, collect
+from suscine.cinepolis import cinema_session
 from suscine.diff import parse_capture
+from suscine.limits import (
+    DEFAULT_REQUESTS,
+    AccessBlocked,
+    BudgetExceeded,
+    ChainState,
+    RequestBudget,
+    WorkerState,
+)
 from suscine.mail import Mail
 from suscine.notify import notify
 from suscine.storage import DEFAULT_DB, read_schedules, save_capture
@@ -33,6 +39,10 @@ class Lookup:
     cinema: str
     # Cinépolis returns the entire cinema in a single lookup.
     slug: str = ""
+
+    @property
+    def cursor(self):
+        return self.cinema, self.slug, self.day.isoformat()
 
 
 def log(message: str) -> None:
@@ -63,14 +73,10 @@ def plan(database: Path, today: date, days: int) -> list[Lookup]:
     return sorted(jobs)
 
 
-def check(database: Path, job: Lookup, result: dict | None = None) -> dict:
+def check(database: Path, job: Lookup, result: dict) -> dict:
     if job.chain == "cinepolis":
-        if result is None:
-            result = collect(job.cinema, job.day)
         capture = CinepolisCapture.model_validate_json(json.dumps(result), strict=True).as_capture()
     else:
-        if result is None:
-            result = collect_schedule(job.cinema, 1, job.day, job.slug, headless=True)
         capture = parse_capture(result)
     cinema, day, _, movies = capture
     if (cinema, day) != (job.cinema, job.day) or (
@@ -80,61 +86,105 @@ def check(database: Path, job: Lookup, result: dict | None = None) -> dict:
     return save_capture(database, *capture)
 
 
-def cycle(database: Path, days: int, port: int, mail: Mail | None) -> bool:
+def batches(jobs: list[Lookup], state: ChainState):
+    """Start with deferred work and keep dates for the same page together."""
+    ordered = sorted(jobs, key=lambda job: job.cursor)
+    if state.next_lookup:
+        for index, job in enumerate(ordered):
+            if job.cursor >= state.next_lookup:
+                ordered = ordered[index:] + ordered[:index]
+                break
+    return [list(group) for _, group in groupby(ordered, key=lambda job: (job.cinema, job.slug))]
+
+
+def cycle(
+    database: Path, days: int, port: int, mail: Mail | None, max_requests: int = DEFAULT_REQUESTS
+) -> bool:
     jobs = plan(database, datetime.now(SANTIAGO).date(), days)
     log(f"lookups={len(jobs)} delivery={'send' if mail else 'preview'}")
-    blocked = set()
+    state = WorkerState.load(database)
     verified = set()
     attempted = failed = added = 0
 
-    # Cinépolis lists all movies together, Cinemark has a separate page per movie.
-    batches: dict[tuple[str, str, str], list[Lookup]] = {}
-    for job in jobs:
-        key = (job.chain, job.cinema, job.slug)
-        batches.setdefault(key, []).append(job)
-
-    for targets in batches.values():
-        job = targets[0]
-        chain = job.chain
-        if chain in blocked:
+    for chain, policy in state:
+        targets = [job for job in jobs if job.chain == chain]
+        if not targets:
             continue
-        if attempted:
-            time.sleep(10)
-        try:
+        reason = policy.reason(datetime.now(UTC))
+        if reason:
+            log(f"chain={chain} deferred={len(targets)} reason={reason}")
+            continue
+
+        budget = RequestBudget(max_requests)
+        groups = batches(targets, policy)
+        policy.next_lookup = None
+        for group_index, group in enumerate(groups):
+            job = group[0]
+            if budget.used >= budget.limit:
+                policy.next_lookup = job.cursor
+                log(f"chain={chain} reason=BudgetExceeded")
+                break
+            if attempted:
+                time.sleep(10)
             attempted += 1
-            if len(targets) == 1:
-                session = nullcontext(None)
-            elif chain == "cinemark":
-                session = movie_session(job.cinema, job.slug, job.day)
-            else:
-                session = cinema_session(job.cinema)
-            with session as read:
-                for index, job in enumerate(targets):
-                    if index:
-                        time.sleep(10)
-                        attempted += 1
-                    log(f"lookup={attempted}/{len(jobs)} chain={chain} day={job.day}")
-                    try:
-                        changes = check(database, job, read(job.day) if read else None)
-                    except DateUnavailable:
-                        failed += 1
-                        log(f"chain={chain} day={job.day} result=unlisted")
-                        continue
-                    for url in changes["baseline"] + changes["compared"]:
-                        verified.add((url, job.cinema, job.day.isoformat()))
-                    added += len(changes["events"])
-                    if changes["skipped"]:
-                        failed += 1
-                        log(f"chain={chain} day={job.day} result=unverified")
-        except (ValueError, OSError, sqlite3.Error) as exc:
-            failed += 1
-            if isinstance(exc, (AccessBlocked, BrowserStartError)):
-                blocked.add(chain)
-            log(f"chain={chain} cinema={job.cinema!r} day={job.day} error={type(exc).__name__}")
+            try:
+                if chain == "cinemark":
+                    session = movie_session(job.cinema, job.slug, job.day, budget=budget)
+                else:
+                    session = cinema_session(job.cinema, budget=budget)
+                with session as read:
+                    for index, job in enumerate(group):
+                        if index:
+                            time.sleep(10)
+                            attempted += 1
+                        log(f"lookup={attempted}/{len(jobs)} chain={chain} day={job.day}")
+                        try:
+                            result = read(job.day)
+                        except DateUnavailable:
+                            budget.check()
+                            failed += 1
+                            log(f"chain={chain} day={job.day} result=unlisted")
+                            continue
+                        budget.check()
+                        changes = check(database, job, result)
+                        for url in changes["baseline"] + changes["compared"]:
+                            verified.add((url, job.cinema, job.day.isoformat()))
+                        added += len(changes["events"])
+                        if changes["skipped"]:
+                            failed += 1
+                            log(f"chain={chain} day={job.day} result=unverified")
+                budget.check()
+            except (ValueError, OSError, sqlite3.Error) as exc:
+                error = budget.error or exc
+                if isinstance(exc, AccessBlocked) and not isinstance(error, AccessBlocked):
+                    error = exc
+                failed += 1
+                log(
+                    f"chain={chain} cinema={job.cinema!r} day={job.day} "
+                    f"error={type(error).__name__}"
+                )
+                if isinstance(error, AccessBlocked):
+                    policy.restrict(error, datetime.now(UTC))
+                    log(f"chain={chain} reason={policy.reason(datetime.now(UTC))}")
+                    break
+                if isinstance(error, BudgetExceeded):
+                    # Rotate even when a single page needs more than the whole budget.
+                    if group_index == 0 and job == group[0] and len(groups) > 1:
+                        job = groups[1][0]
+                    policy.next_lookup = job.cursor
+                    break
+                if isinstance(error, BrowserStartError):
+                    break
+        else:
+            policy.strikes = 0
+            policy.retry_at = None
+        state.save(database)
+        log(f"chain={chain} requests={budget.used} limit={budget.limit}")
+
     log(f"attempted={attempted} failed={failed} deferred={len(jobs) - attempted} events={added}")
     count = notify(database, port, mail, verified=verified) if verified else 0
     log(f"{'sent' if mail else 'would_send'}={count}")
-    return failed == 0
+    return failed == 0 and attempted == len(jobs)
 
 
 def main(argv: list[str]) -> int:
@@ -156,7 +206,22 @@ def main(argv: list[str]) -> int:
     parser.add_argument(
         "--send", action="store_true", help="Send email instead of counting matches"
     )
+    parser.add_argument(
+        "--max-requests",
+        type=int,
+        default=DEFAULT_REQUESTS,
+        help="Browser requests per chain per cycle (default 1000)",
+    )
+    parser.add_argument(
+        "--resume",
+        choices=["cinemark", "cinepolis"],
+        help="Clear a manual suspension and exit without collecting",
+    )
     args = parser.parse_args(argv)
+    if args.max_requests < 1:
+        parser.error("--max-requests must be positive")
+    if args.resume and (args.plan or args.once or args.send):
+        parser.error("--resume cannot be combined with --plan, --once or --send")
     if args.interval < 1 or not 1 <= args.days <= 14 or not 1 <= args.port <= 65535:
         parser.error("Use a positive interval, 1–14 days and a port between 1 and 65535")
     if args.plan and args.send:
@@ -165,6 +230,9 @@ def main(argv: list[str]) -> int:
     try:
         if args.plan:
             jobs = plan(database, datetime.now(SANTIAGO).date(), args.days)
+            for chain, policy in WorkerState.load(database):
+                reason = policy.reason(datetime.now(UTC)) or "ready"
+                log(f"chain={chain} status={reason} request_limit={args.max_requests}")
             for job in jobs:
                 log(f"{job.day} {job.chain} {job.cinema!r} {job.slug or 'all movies'}")
             log(f"lookups={len(jobs)}")
@@ -177,10 +245,18 @@ def main(argv: list[str]) -> int:
             except BlockingIOError:
                 log("worker=already_running")
                 return 1
+            if args.resume:
+                state = WorkerState.load(database)
+                policy = getattr(state, args.resume)
+                if policy.suspended:
+                    policy.suspended = False
+                    state.save(database)
+                log(f"chain={args.resume} status={policy.reason(datetime.now(UTC)) or 'ready'}")
+                return 0
             while True:
                 started = time.monotonic()
                 try:
-                    success = cycle(database, args.days, args.port, mail)
+                    success = cycle(database, args.days, args.port, mail, args.max_requests)
                 except (ValueError, OSError, sqlite3.Error) as exc:
                     log(f"cycle=failed error={type(exc).__name__}")
                     success = False

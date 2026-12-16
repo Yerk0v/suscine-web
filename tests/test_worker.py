@@ -1,6 +1,7 @@
 import sys
+from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
-from unittest.mock import Mock
+from unittest.mock import ANY, Mock
 
 import pytest
 
@@ -19,7 +20,7 @@ CINEPOLIS = "https://cinepolis.com/cl#example"
 @pytest.fixture
 def db(tmp_path, monkeypatch):
     # No real network access or credentials in worker tests.
-    for name in ("collect", "collect_schedule", "movie_session", "cinema_session"):
+    for name in ("movie_session", "cinema_session"):
         monkeypatch.setattr(worker, name, Mock(side_effect=AssertionError("Unexpected lookup")))
     monkeypatch.setattr(worker.time, "sleep", Mock())
     monkeypatch.setattr(worker.Mail, "load", Mock(side_effect=AssertionError("Unexpected Gmail")))
@@ -68,10 +69,10 @@ def capture(cinema, day, *times, cinemark=False):
         movie["url"] = CINEMARK
     else:
         movie["slug"] = "example"
-        scope["cinema_id"] = "north"
+        scope["cinema_id"] = cinema.lower()
     return dict(
         source_kind="browser" if cinemark else "cinepolis",
-        source_url="https://cinepolis.com/cl?cinema=north",
+        source_url=f"https://cinepolis.com/cl?cinema={cinema.lower()}",
         observed_at=datetime.now(UTC).isoformat(),
         capture_scope=scope,
         movies=[movie],
@@ -91,8 +92,7 @@ def test_plan_uses_active_dates_chain_and_shared_lookups(db, monkeypatch):
         [Lookup(day, "cinepolis", cinema) for day in [TODAY, DAY] for cinema in ["North", "South"]]
         + [Lookup(DAY, "cinemark", "North", s) for s in ["example", "example-two"]]
     )
-    monkeypatch.setattr(worker, "collect", Mock(return_value=capture("North", DAY, "12:00")))
-    worker.check(db, Lookup(DAY, "cinepolis", "North"))
+    worker.check(db, Lookup(DAY, "cinepolis", "North"), capture("North", DAY, "12:00"))
     subscribe(db, mode="any", cinemas=[""], **{"from": "", "to": ""})
     subscribe(
         db, mode="any", cinemas=[""], chain="cinemark", url=CINEMARK, **{"from": "", "to": ""}
@@ -109,15 +109,16 @@ def test_collection_delivery_retry_and_cancellation(db, monkeypatch, cinemark, c
     token = subscribe(db, **(dict(chain="cinemark", url=CINEMARK) if cinemark else {}))
     times = ["12:00"]
     collector = Mock(side_effect=lambda *a, **kw: capture("North", DAY, *times, cinemark=cinemark))
-    monkeypatch.setattr(worker, "collect_schedule" if cinemark else "collect", collector)
+    session = Mock(side_effect=lambda *a, **kw: nullcontext(collector))
+    monkeypatch.setattr(worker, "movie_session" if cinemark else "cinema_session", session)
     mail = Mock()
     monkeypatch.setattr(worker.Mail, "load", lambda: mail)
     args = ["--once", "--db", str(db), "--port", "8080"]
     assert worker.main(args + ["--send"]) == 0
     if cinemark:
-        collector.assert_called_once_with("North", 1, DAY, "example", headless=True)
+        session.assert_called_once_with("North", "example", DAY, budget=ANY)
     else:
-        collector.assert_called_once_with("North", DAY)
+        session.assert_called_once_with("North", budget=ANY)
     mail.send.assert_not_called()
     times.append("18:00")
     assert worker.main(args) == 0
@@ -149,11 +150,12 @@ def test_throttling_defers_only_one_chain(db, monkeypatch):
     page.goto.return_value.status = 429
     with pytest.raises(AccessBlocked):
         open_public_page(page, "https://www.cinemark.cl/")
-    monkeypatch.setattr(worker, "collect_schedule", Mock(side_effect=AccessBlocked()))
-    monkeypatch.setattr(worker, "collect", Mock(return_value=capture("North", DAY, "12:00")))
+    monkeypatch.setattr(worker, "movie_session", Mock(side_effect=AccessBlocked()))
+    read = Mock(return_value=capture("North", DAY, "12:00"))
+    monkeypatch.setattr(worker, "cinema_session", Mock(return_value=nullcontext(read)))
     assert not worker.cycle(db, 7, 8000, None)
-    assert worker.collect_schedule.call_count == 1
-    assert worker.collect.call_count == 1
+    assert worker.movie_session.call_count == 1
+    assert worker.cinema_session.call_count == 1
     worker.time.sleep.assert_called_once_with(10)
 
 
@@ -179,7 +181,15 @@ def test_cli_plan_and_recurring_lock(db, monkeypatch, capsys):
 
 
 @pytest.mark.parametrize(
-    "args", [["--interval", "0"], ["--days", "15"], ["--port", "65536"], ["--plan", "--send"]]
+    "args",
+    [
+        ["--interval", "0"],
+        ["--days", "15"],
+        ["--port", "65536"],
+        ["--plan", "--send"],
+        ["--max-requests", "0"],
+        ["--resume", "cinemark", "--once"],
+    ],
 )
 def test_invalid_options(args):
     with pytest.raises(SystemExit):
@@ -187,7 +197,6 @@ def test_invalid_options(args):
 
 
 def test_cinepolis_reuses_session_and_keeps_other_dates(db, monkeypatch):
-    from contextlib import nullcontext
 
     from suscine.cinepolis import EmptyListing
 
@@ -203,7 +212,7 @@ def test_cinepolis_reuses_session_and_keeps_other_dates(db, monkeypatch):
     session = Mock(return_value=nullcontext(read))
     monkeypatch.setattr(worker, "cinema_session", session)
     assert not worker.cycle(db, 7, 8000, None)
-    session.assert_called_once_with("North")
+    session.assert_called_once_with("North", budget=ANY)
     assert [c.args[0] for c in read.call_args_list] == [DAY, DAY + timedelta(days=1), last]
     saved = read_schedules(db)
     assert [r["date"] for r in saved] == [str(DAY), str(last)]
@@ -224,7 +233,7 @@ def test_cinemark_groups_by_cinema_and_movie_and_skips_missing_days(db, monkeypa
     sessions = []
 
     @contextmanager
-    def session(cinema, slug, first):
+    def session(cinema, slug, first, *, budget):
         sessions.append((cinema, slug, first))
 
         def read(day):
@@ -246,7 +255,6 @@ def test_cinemark_groups_by_cinema_and_movie_and_skips_missing_days(db, monkeypa
 
 
 def test_cinemark_failure_keeps_verified_day_and_defers_chain(db, monkeypatch):
-    from contextlib import nullcontext
 
     subscribe(
         db,
@@ -262,7 +270,92 @@ def test_cinemark_failure_keeps_verified_day_and_defers_chain(db, monkeypatch):
     notify = Mock(return_value=0)
     monkeypatch.setattr(worker, "notify", notify)
     assert not worker.cycle(db, 7, 8000, None)
-    session.assert_called_once_with("A", "example", DAY)
+    session.assert_called_once_with("A", "example", DAY, budget=ANY)
     assert read.call_count == 2
     assert len(read_schedules(db)) == 1
     notify.assert_called_once_with(db, 8000, None, verified={(CINEMARK, "A", str(DAY))})
+
+
+def test_suspension_persists_and_resume_is_offline(db, monkeypatch, capsys):
+    subscribe(db, chain="cinemark", url=CINEMARK)
+    subscribe(db)
+    blocked = Mock(side_effect=AccessBlocked())
+    monkeypatch.setattr(worker, "movie_session", blocked)
+    read = Mock(return_value=capture("North", DAY, "12:00"))
+    monkeypatch.setattr(worker, "cinema_session", lambda *a, **kw: nullcontext(read))
+    args = ["--db", str(db)]
+    assert worker.main(args + ["--once"]) == 1
+    assert worker.main(args + ["--once"]) == 1
+    assert blocked.call_count == 1 and read.call_count == 2
+    assert worker.main(args + ["--plan"]) == 0
+    assert "chain=cinemark status=suspended" in capsys.readouterr().out
+    assert worker.main(args + ["--resume", "cinemark"]) == 0
+    assert blocked.call_count == 1 and read.call_count == 2
+    assert worker.main(args + ["--once"]) == 1
+    assert blocked.call_count == 2
+
+
+def test_budget_discards_partial_capture_and_rotates(db, monkeypatch):
+    from suscine.limits import BudgetExceeded
+
+    subscribe(db, cinemas=["A", "B", "C"])
+    attempted = []
+
+    def session(cinema, *, budget):
+        def read(day):
+            attempted.append(cinema)
+            if budget.used + 2 > budget.limit:
+                budget.error = BudgetExceeded()
+            else:
+                budget.used += 2
+            return capture(cinema, day, "12:00")
+
+        return nullcontext(read)
+
+    monkeypatch.setattr(worker, "cinema_session", session)
+    args = ["--db", str(db), "--once", "--max-requests", "3"]
+    assert worker.main(args) == 1
+    assert [row["cinema"] for row in read_schedules(db)] == ["A"]
+    assert worker.main(args) == 1
+    assert worker.main(args) == 1
+    assert attempted == ["A", "B", "B", "C", "C", "A"]
+    assert {row["cinema"] for row in read_schedules(db)} == {"A", "B", "C"}
+
+
+def test_rate_limit_persists_and_recovers(db, monkeypatch):
+    from suscine.limits import RateLimited, WorkerState
+
+    subscribe(db)
+    session = Mock(side_effect=RateLimited(retry_after="10800"))
+    monkeypatch.setattr(worker, "cinema_session", session)
+    args = ["--db", str(db)]
+    assert worker.main(args + ["--once"]) == 1
+    assert worker.main(args + ["--resume", "cinepolis"]) == 0
+    assert worker.main(args + ["--once"]) == 1
+    assert session.call_count == 1
+    state = WorkerState.load(db)
+    assert state.cinepolis.retry_at > datetime.now(UTC) + timedelta(hours=2)
+    state.cinepolis.retry_at = datetime.now(UTC) - timedelta(minutes=1)
+    state.save(db)
+    session.side_effect = None
+    session.return_value = nullcontext(Mock(return_value=capture("North", DAY, "12:00")))
+    assert worker.main(args + ["--once"]) == 0
+    assert WorkerState.load(db).cinepolis.strikes == 0
+
+
+def test_backoff_caps_and_honors_http_date():
+    from suscine.limits import ChainState, RateLimited
+
+    policy = ChainState()
+    now = datetime(2026, 12, 16, tzinfo=UTC)
+    for hours in (1, 2, 4, 8, 16, 24, 24):
+        policy.restrict(RateLimited(retry_after="broken"), now)
+        assert policy.retry_at == now + timedelta(hours=hours)
+    policy.restrict(RateLimited(retry_after="Fri, 18 Dec 2026 00:00:00 GMT"), now)
+    assert policy.retry_at == now + timedelta(days=2)
+
+
+def test_invalid_worker_state_prevents_collection(db):
+    subscribe(db)
+    db.with_suffix(".worker.json").write_text("{")
+    assert worker.main(["--db", str(db), "--once"]) == 1

@@ -8,6 +8,13 @@ from contextlib import contextmanager
 from datetime import UTC, date, datetime
 from zoneinfo import ZoneInfo
 
+from suscine.limits import AccessBlocked as AccessBlocked
+from suscine.limits import (
+    AccessChallenge,
+    Forbidden,
+    RateLimited,
+    RequestBudget,
+)
 from suscine.rendered import ORIGIN, TIME, Picker, rendered_screenings
 
 SANTIAGO = ZoneInfo("America/Santiago")
@@ -23,22 +30,6 @@ MONTHS = "ENE FEB MAR ABR MAY JUN JUL AGO SEP OCT NOV DIC".split()
 
 class DateUnavailable(ValueError):
     """The selected venue does not list this day."""
-
-
-class AccessBlocked(ValueError):
-    """Stop polling this chain until the next cycle."""
-
-
-class Forbidden(AccessBlocked):
-    """HTTP 403."""
-
-
-class RateLimited(AccessBlocked):
-    """HTTP 429."""
-
-
-class AccessChallenge(AccessBlocked):
-    """The public page displayed an access challenge."""
 
 
 class BrowserStartError(ValueError):
@@ -67,10 +58,10 @@ def open_public_page(page, url: str) -> None:
     if response is None or response.status >= 400:
         status = response.status if response else "no response"
         raise ValueError(f"Navigation stopped at {url} ({status})")
-    if page.url.split("?", 1)[0].rstrip("/") != url.split("?", 1)[0].rstrip("/"):
-        raise ValueError(f"Unexpected navigation from {url}")
     if re.search(r"just a moment|access denied|attention required", page.title(), re.I):
         raise AccessChallenge("The browser encountered an access challenge")
+    if page.url.split("?", 1)[0].rstrip("/") != url.split("?", 1)[0].rstrip("/"):
+        raise ValueError(f"Unexpected navigation from {url}")
 
 
 def header_theater(page, cinema: str):
@@ -264,14 +255,18 @@ def movie_candidates(page, slug: str | None, limit: int | None) -> list[dict]:
 
 
 @contextmanager
-def picker_session(cinema: str, day: date, *, headless: bool):
+def picker_session(cinema: str, day: date, *, headless: bool, budget: RequestBudget | None = None):
     from playwright.sync_api import Error, sync_playwright
 
     try:
         with sync_playwright() as playwright:
             browser = launch_browser(playwright, headless=headless)
             try:
-                page = browser.new_page(timezone_id=SANTIAGO.key)
+                page = browser.new_page(
+                    timezone_id=SANTIAGO.key, service_workers="block" if budget else "allow"
+                )
+                if budget:
+                    budget.attach(page, "cinemark.cl")
                 page.set_default_timeout(8_000)
                 open_public_page(page, f"{PICKER_URL}?date={day.isoformat()}")
                 select_picker_cinema(page, cinema)
@@ -301,9 +296,11 @@ def capture(cinema: str, day: date, results: list[dict], source_url: str) -> dic
 
 
 @contextmanager
-def movie_session(cinema: str, slug: str, first_day: date) -> Iterator[Callable[[date], dict]]:
+def movie_session(
+    cinema: str, slug: str, first_day: date, *, budget: RequestBudget | None = None
+) -> Iterator[Callable[[date], dict]]:
     """Keep one movie page open while the worker checks its date tabs."""
-    with picker_session(cinema, first_day, headless=True) as page:
+    with picker_session(cinema, first_day, headless=True, budget=budget) as page:
         movie = movie_candidates(page, slug, 1)[0]
         open_movie(page, movie)
 
