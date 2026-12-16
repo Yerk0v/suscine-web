@@ -35,6 +35,30 @@ cinemas and sends no email. You can try it without Gmail credentials or Chrome.
 
 Press Ctrl+C to stop the demo. Each run starts with a fresh database.
 
+## Run locally with Docker Compose
+
+Docker Desktop can run the viewer and hourly worker together. From the
+repository root, build the image, start both services and load real listings.
+
+```bash
+docker compose build web
+docker compose up -d
+docker compose run --rm worker discover
+docker compose run --rm worker cinepolis --cinema "La Reina" --db data/suscine.db
+```
+
+Open [Suscine](http://127.0.0.1:8080/). The directory lists cinemas from
+both chains. Select individual venues to start tracking them. **Todos**
+covers the chain's venues with saved schedules.
+
+For real email, configure Gmail in `.env` and copy `compose.email.yaml` to
+`compose.override.yaml` **before** creating alerts. Run `docker compose up -d`
+again. This enables confirmations and real delivery for confirmed alerts.
+
+See the [Compose guide](docs/reference.md#docker-compose) for adding
+Cinemark, checking logs, restarting and stopping. The commands below
+describe the separate Python setup.
+
 ## Use real showtimes
 
 Install Google Chrome, then collect the first available schedule for one cinema.

@@ -12,7 +12,7 @@ from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, StringConstraints, model_validator
 
-from suscine.mail import Mail, link
+from suscine.mail import Mail, email_html, link
 
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 
@@ -92,6 +92,7 @@ def change_alert(
     watch: Subscription | None,
     mail: Mail | None = None,
     port: int = 8000,
+    poster: str | None = None,
 ) -> dict | None:
     """The browser and each delivered message have private management links."""
     if method == "POST":
@@ -171,13 +172,21 @@ def change_alert(
                 (key, digest(challenge), expires),
             )
             manage = link(port, token)
+            confirm = f"{manage}&confirmar={challenge}"
             mail.send(
                 watch.email,
                 "Confirma tu alerta de Suscine",
                 f"Solicitaste una alerta para {watch.title}.\n\n"
-                f"Confirma tu correo dentro de 24 horas:\n{manage}&confirmar={challenge}\n\n"
+                f"Confirma tu correo dentro de 24 horas:\n{confirm}\n\n"
                 f"Para editar o cancelar tu alerta:\n{manage}\n\n"
                 "Si no la solicitaste, ignora este mensaje.",
+                html=email_html(
+                    watch.title,
+                    "Confirma tu correo dentro de 24 horas.",
+                    manage,
+                    confirm=confirm,
+                    poster=poster,
+                ),
             )
             result.update(delivery="pending", id=key)
         elif method == "PUT" and expires:

@@ -269,6 +269,63 @@ checks and pending messages while they remain relevant. A one-time run
 returns exit code 1 on a collection or delivery error. Inspect the plan
 and rerun the matching collector manually for more detail.
 
+### Docker Compose
+
+Run commands from the project root. Only the web service publishes a port,
+bound to 127.0.0.1. The worker checks verified subscriptions immediately
+and waits 60 minutes after each cycle. Both containers restart with Docker
+unless stopped. Keep the Mac awake and Docker Desktop running.
+
+```bash
+docker compose build web
+docker compose up -d --wait
+docker compose run --rm worker discover
+docker compose run --rm worker cinepolis --cinema "La Reina" --db data/suscine.db
+docker compose run --rm worker --browser --cinema "Cinemark Gran Avenida" --limit 3 --db data/suscine.db
+```
+
+Both services mount `data/compose/` at `/app/data`. Schedules, cinema names,
+private subscription records and delivery history survive container recreation.
+Native Python commands use a different database by default. Keep the folder
+private. Build again and run `docker compose up -d` after code changes.
+
+**Discover** reads cinema names from public pickers without collecting each
+cinema's schedules. Refresh the page after running it. To update the native
+Python viewer, use `uv run suscine discover`. A named venue can be selected
+before its schedule is stored. Its first successful observation establishes
+a baseline. **Todos** remains limited to cinemas with saved schedules.
+
+**Enable email** by following the [Gmail instructions](#optional-gmail-delivery)
+for the sender settings. On a fresh setup with no existing Compose override,
+run the following commands.
+
+```bash
+cp -n compose.email.yaml compose.override.yaml
+docker compose up -d --wait
+```
+
+The override mounts `.env` read-only and enables real mail in both services.
+Create a new alert and confirm it on the same computer. Confirmation and
+showtime emails include a plain-text alternative. Keep the private links
+to yourself. To run in preview mode again, move the email override out of
+the way and recreate both services with `docker compose up -d`.
+
+**Inspect and stop**
+
+```bash
+docker compose ps
+docker compose exec worker suscine worker --plan
+docker compose logs --tail=50 -f worker
+docker stats --no-stream
+docker compose down
+```
+
+Ctrl+C exits the log view. A healthy web service means the homepage responds.
+Check the worker logs for attempted lookups, failures, deferred checks,
+new events, delivery counts and cycle duration. Zero lookups means the plan
+has no eligible checks. To pick up newly confirmed alerts immediately, use
+`docker compose restart worker` after the previous cycle finishes.
+
 ### Docker worker
 
 The Linux image uses the Chromium version bundled with Playwright and

@@ -316,3 +316,13 @@ def test_public_catalog_revalidation(tmp_path):
     save_capture(db, *parse_capture(data))
     status, _, body = request(db, "/cartelera.json", headers=condition)
     assert status == 200 and json.loads(body)[0]["title"] == "One"
+
+
+def test_viewer_handles_empty_compose_database_and_separate_venue_cache(tmp_path):
+    db = tmp_path / "suscine.db"
+    assert request(db, "/cartelera.json")[2] == b"[]"
+    assert not db.exists()
+    assert request(db, "/cines.json")[2] == b"{}"
+    (tmp_path / "cinepolis.venues.json").write_text('["La Reina"]')
+    (tmp_path / "cinemark.venues.json").write_text("invalid")
+    assert json.loads(request(db, "/cines.json")[2]) == {"cinepolis": ["La Reina"]}

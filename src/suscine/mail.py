@@ -6,6 +6,7 @@ import ssl
 from dataclasses import dataclass, field
 from email.headerregistry import Address
 from email.message import EmailMessage
+from html import escape
 
 from dotenv import dotenv_values
 from pydantic import EmailStr, TypeAdapter
@@ -35,12 +36,14 @@ class Mail:
             raise ValueError("Check Gmail SMTP settings in .env") from None
         return cls(username, password, name)
 
-    def send(self, recipient: str, subject: str, body: str) -> None:
+    def send(self, recipient: str, subject: str, body: str, *, html: str | None = None) -> None:
         message = EmailMessage()
         message["From"] = Address(self.name, addr_spec=self.username)
         message["To"] = Address(addr_spec=recipient)
         message["Subject"] = subject
         message.set_content(body)
+        if html:
+            message.add_alternative(html, subtype="html")
         with smtplib.SMTP("smtp.gmail.com", 587, timeout=10) as client:
             client.starttls(context=ssl.create_default_context())
             client.login(self.username, self.password)
@@ -49,3 +52,42 @@ class Mail:
 
 def link(port: int, token: str) -> str:
     return f"http://127.0.0.1:{port}/#alerta={token}"
+
+
+def email_html(
+    title: str, details: str, manage: str, *, confirm: str | None = None, poster: str | None = None
+) -> str:
+    """Render the same actions as the plain text message without tracking links."""
+
+    def button(url: str, label: str) -> str:
+        return (
+            f'<a href="{escape(url)}" style="display:inline-block;color:#141418;'
+            "background:#ff9063;padding:14px 20px;border-radius:12px;"
+            f'font-weight:bold;text-decoration:none">{label}</a>'
+        )
+
+    image = (
+        f'<img src="{escape(poster)}" width="144" alt="" style="border-radius:12px">'
+        if poster
+        else ""
+    )
+    if confirm:
+        heading = "Confirma tu alerta"
+        action = button(confirm, "Confirmar mi correo")
+        note = "Si no solicitaste esta alerta, ignora este correo."
+    else:
+        heading = "Nueva función"
+        action = button(manage.split("#")[0], "Ver cartelera")
+        note = "Horarios en hora de Santiago. Revisa la disponibilidad en el cine."
+    return f"""<!doctype html>
+<html lang="es-CL"><body style="margin:0;padding:20px;background:#141418">
+<div style="max-width:480px;margin:auto;font:16px/1.5 Arial,sans-serif;color:#fff6e6">
+<strong style="color:#ff966d;font-size:22px">Suscine</strong>
+<p>{heading}</p>{image}
+<h1 style="font-size:26px;line-height:1.2">{escape(title)}</h1>
+<p>{escape(details).replace(chr(10), "<br>")}</p>
+<p>{action}</p>
+<p style="color:#d0c9c4;font-size:14px">{note}</p>
+<a style="color:#ffb398" href="{escape(manage)}">Editar o cancelar mi alerta</a>
+<p style="color:#d0c9c4;font-size:13px">Abre los enlaces en el computador que ejecuta Suscine.</p>
+</div></body></html>"""

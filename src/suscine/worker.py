@@ -165,11 +165,14 @@ def main(argv: list[str]) -> int:
                 log("worker=already_running")
                 return 1
             while True:
+                started = time.monotonic()
                 try:
                     success = cycle(database, args.days, args.port, mail)
                 except (ValueError, OSError, sqlite3.Error) as exc:
                     log(f"cycle=failed error={type(exc).__name__}")
                     success = False
+                result = "ok" if success else "incomplete"
+                log(f"result={result} elapsed_seconds={time.monotonic() - started:.1f}")
                 if args.once:
                     return 0 if success else 1
                 log(f"waiting_minutes={args.interval}")

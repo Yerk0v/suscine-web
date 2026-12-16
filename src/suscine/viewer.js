@@ -4,6 +4,7 @@ const start = byId("start");
 const end = byId("end");
 const editor = byId("editor");
 const alerts = new Map();
+let directory = {};
 const emailEnabled = /*EMAIL*/false;
 const live = captures === null;
 const picker = byId("picker");
@@ -180,7 +181,9 @@ function setFilters(cinemas, language, format) {
     const venues = byId("venues");
     venues.replaceChildren();
     const names = new Set(chainRecords().map(c => c.cinema));
-    for (const name of cinemas) {
+    const extra = (directory[movie.chain] || []).filter(name => !names.has(name));
+    byId("venueNote").hidden = !extra.length;
+    for (const name of [...cinemas, ...extra]) {
         if (name) names.add(name);
     }
     for (const name of ["", ...[...names].sort((a,b) => a.localeCompare(b, "es"))]) {
@@ -518,6 +521,10 @@ async function refresh() {
 
 showAlerts();
 if (live) {
+    fetch("/cines.json").then(response => response.json()).then(data => {
+        directory = data;
+        if (editor.open) setFilters(selectedCinemas(), byId("language").value, byId("format").value);
+    }).catch(() => { directory = {}; });
     if (emailEnabled) byId("mailInfo").textContent = "Confirma tu correo para recibir avisos de nuevas funciones.";
     byId("alertInfo").textContent = emailEnabled
         ? "Confirma tu correo para activar cada alerta. Puedes cancelarla cuando quieras."
