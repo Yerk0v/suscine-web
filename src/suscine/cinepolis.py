@@ -6,7 +6,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from playwright.sync_api import Error, Page, TimeoutError, sync_playwright
 
-from suscine.browser import MONTHS, SANTIAGO, open_public_page
+from suscine.browser import MONTHS, SANTIAGO, launch_browser, open_public_page
 
 HOME = "https://cinepolis.com/cl"
 DATES = ".mf-schedules-date-item"
@@ -150,12 +150,16 @@ def read_schedule(page: Page, cinema: str, day: date) -> dict:
     }
 
 
+class ScheduleTimeout(ValueError):
+    """The visible schedule could not be verified in time."""
+
+
 def collect(cinema: str, day: date) -> dict:
     if not cinema or day < datetime.now(SANTIAGO).date():
         raise ValueError("Provide a cinema and a current or future Santiago date")
     try:
         with sync_playwright() as playwright:
-            browser = playwright.chromium.launch(channel="chrome", headless=False)
+            browser = launch_browser(playwright, headless=False)
             try:
                 page = browser.new_page(locale="es-CL", timezone_id=SANTIAGO.key)
                 page.set_default_timeout(12000)
@@ -163,6 +167,6 @@ def collect(cinema: str, day: date) -> dict:
             finally:
                 browser.close()
     except TimeoutError as exc:
-        raise ValueError(f"Could not verify {cinema} on {day}: {exc.message[:240]}") from None
+        raise ScheduleTimeout(f"Could not verify {cinema} on {day}: {exc.message[:240]}") from None
     except Error as exc:
         raise ValueError(f"Chrome: {exc.message.splitlines()[0]}") from None

@@ -1,0 +1,11 @@
+**
+!pyproject.toml
+!uv.lock
+!src/
+!src/suscine/
+!src/suscine/*.py
+!src/suscine/*.html
+!src/suscine/*.css
+!src/suscine/*.js
+!src/suscine/*.svg
+!docker-entrypoint.sh

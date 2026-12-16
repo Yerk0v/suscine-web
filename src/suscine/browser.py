@@ -1,5 +1,6 @@
 """Read one date and cinema through Cinemark's public browser UI."""
 
+import os
 import re
 import sys
 from collections.abc import Iterator
@@ -24,17 +25,48 @@ class AccessBlocked(ValueError):
     """Stop polling this chain until the next cycle."""
 
 
+class Forbidden(AccessBlocked):
+    """HTTP 403."""
+
+
+class RateLimited(AccessBlocked):
+    """HTTP 429."""
+
+
+class AccessChallenge(AccessBlocked):
+    """The public page displayed an access challenge."""
+
+
+class BrowserStartError(ValueError):
+    """The configured browser could not start."""
+
+
+def launch_browser(playwright, *, headless: bool):
+    from playwright.sync_api import Error
+
+    channel = os.environ.get("SUSCINE_BROWSER", "chrome")
+    if channel not in {"chrome", "chromium"}:
+        raise ValueError("SUSCINE_BROWSER must be chrome or chromium")
+    try:
+        return playwright.chromium.launch(channel=channel, headless=headless)
+    except Error:
+        raise BrowserStartError(
+            f"Cannot start {channel} (headless={headless}). Check installation and display."
+        ) from None
+
+
 def open_public_page(page, url: str) -> None:
     response = page.goto(url, wait_until="domcontentloaded")
     if response is not None and response.status in (403, 429):
-        raise AccessBlocked(f"Navigation stopped at {url} ({response.status})")
+        error = Forbidden if response.status == 403 else RateLimited
+        raise error(f"Navigation stopped at {url} ({response.status})")
     if response is None or response.status >= 400:
         status = response.status if response else "no response"
         raise ValueError(f"Navigation stopped at {url} ({status})")
     if page.url.split("?", 1)[0].rstrip("/") != url.split("?", 1)[0].rstrip("/"):
         raise ValueError(f"Unexpected navigation from {url}")
     if re.search(r"just a moment|access denied|attention required", page.title(), re.I):
-        raise AccessBlocked("The browser encountered an access challenge")
+        raise AccessChallenge("The browser encountered an access challenge")
 
 
 def header_theater(page, cinema: str):
@@ -238,7 +270,7 @@ def collect_schedule(
     results = []
     try:
         with sync_playwright() as playwright:
-            browser = playwright.chromium.launch(channel="chrome", headless=headless)
+            browser = launch_browser(playwright, headless=headless)
             context = browser.new_context(timezone_id="America/Santiago")
             page = context.new_page()
             page.set_default_timeout(8_000)

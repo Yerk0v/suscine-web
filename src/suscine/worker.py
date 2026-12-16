@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from suscine.browser import SANTIAGO, AccessBlocked, collect_schedule
+from suscine.browser import SANTIAGO, AccessBlocked, BrowserStartError, collect_schedule
 from suscine.captures import CinepolisCapture
 from suscine.cinepolis import collect
 from suscine.diff import parse_capture
@@ -93,7 +93,7 @@ def cycle(database: Path, days: int, port: int, mail: Mail | None) -> bool:
                 log(f"chain={job.chain} day={job.day} result=unverified")
         except (ValueError, OSError, sqlite3.Error) as exc:
             failed += 1
-            if isinstance(exc, AccessBlocked):
+            if isinstance(exc, (AccessBlocked, BrowserStartError)):
                 blocked.add(job.chain)
             log(f"chain={job.chain} day={job.day} error={type(exc).__name__}")
     log(f"attempted={attempted} failed={failed} deferred={len(jobs) - attempted} events={added}")

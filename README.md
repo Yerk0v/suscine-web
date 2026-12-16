@@ -80,6 +80,10 @@ Leave the worker running while you want alerts. Press Ctrl+C to stop.
 The [worker guide](docs/reference.md#local-worker) explains which cinemas
 and dates it checks and how to change the interval.
 
+To run Cinépolis without opening windows on your desktop, use the
+[Docker worker](docs/reference.md#docker-worker). It runs Chromium on a
+virtual Linux display and can share the local viewer’s SQLite files.
+
 ## Learn more
 
 - [Command reference](docs/reference.md) covers SQLite, the local API, offline previews and tests.
