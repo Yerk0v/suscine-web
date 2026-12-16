@@ -6,7 +6,7 @@ Run commands from the repository root with Python 3.12 and uv.
 
 - **Collect** · [Cinemark](#collect-a-cinemark-schedule-for-one-date) · [Cinépolis](#cinépolis-chile-cli)
 - **Store** · [SQLite](#save-confirmed-schedules-locally) · [Compare exports](#compare-browser-exports-offline)
-- **Run** · [Viewer](#serve-the-local-interface) · [Worker](#local-worker) · [Gmail](#optional-gmail-delivery) · [API](#local-api)
+- **Run** · [Viewer](#serve-the-local-interface) · [Worker](#local-worker) · [Docker](#docker-worker) · [Gmail](#optional-gmail-delivery) · [API](#local-api)
 - **Explore** · [Offline preview](#build-a-standalone-preview) · [Notebook](#notebook) · [Tests](#tests)
 
 ## Cinemark catalog
@@ -51,8 +51,11 @@ uv run suscine cinepolis --cinema "La Reina"
 uv run suscine cinepolis --cinema "Plaza Egaña" --date 2026-12-15 -o cinepolis.json
 ```
 
-Replace the example date with a day offered by the cinema. Omitting it uses
-today in Santiago. The command opens a fresh Chrome session, selects one
+Replace the example date with a day offered by the cinema. Without a date,
+Suscine selects today in Santiago if listed, otherwise the earliest upcoming
+date. Explicit dates and worker lookups stay exact.
+
+The command opens a fresh Chrome session, selects one
 cinema and reads all movies with visible showtimes for that day. JSON goes
 to stdout or the output file. The collection summary goes to stderr.
 
@@ -262,6 +265,55 @@ checks and pending messages while they remain relevant. A one-time run
 returns exit code 1 on a collection or delivery error. Inspect the plan
 and rerun the matching collector manually for more detail.
 
+### Docker worker
+
+The Linux image uses the Chromium version bundled with Playwright and
+[Xvfb](https://playwright.dev/python/docs/ci#running-headed) for a virtual
+display. Cinépolis runs in headed mode inside the container. No window
+opens on your desktop. Cinemark keeps its headless setting. Outside Docker,
+Suscine uses Google Chrome unless you set `SUSCINE_BROWSER=chromium`.
+
+Build from the repository root. Try one live collection without mounting
+any databases or credentials. The default is the earliest listed day from today in Santiago.
+
+```bash
+docker build -t suscine:local .
+docker run --rm --init --shm-size=512m suscine:local cinepolis --cinema "La Reina" > cinepolis.json
+```
+
+The JSON goes to the host file and the collection summary goes to stderr.
+Add `--date YYYY-MM-DD` before the redirection to select a published date.
+Keep the Playwright image tag in the Dockerfile aligned with the Python
+version of Playwright pinned in `uv.lock` when upgrading.
+
+To monitor confirmed alerts, keep the viewer on the host and mount its
+database directory. Use a local directory the container user can access.
+Run one worker per database, including across the host and Docker.
+
+```bash
+docker run --rm --init --network none -v "$PWD/data:/app/data:ro" suscine:local worker --plan
+docker run --rm --init --shm-size=512m -v "$PWD/data:/app/data" suscine:local worker --once
+```
+
+The plan needs no network. The second command writes schedules and events
+and previews the number of emails. Omit `--once` to repeat hourly. For
+real delivery, mount the SMTP settings read-only at runtime and use the
+port of the viewer running on your computer.
+
+```bash
+docker run --rm --init --shm-size=512m \
+  -v "$PWD/data:/app/data" \
+  --mount "type=bind,source=$PWD/.env,target=/app/.env,readonly" \
+  suscine:local worker --port 8080 --send
+```
+
+The image excludes local data and credentials. No ports need publishing.
+`BrowserStartError` indicates a browser launch failure. `ScheduleTimeout`
+means Cinépolis did not finish a schedule check in time. `Forbidden` (403),
+`RateLimited` (429) and `AccessChallenge` stop further checks for that
+chain in the current cycle. Running with a virtual display does not
+guarantee continued site access.
+
 ### Larger local demo
 
 Run `uv run python preview/large_demo.py` and visit
@@ -406,7 +458,8 @@ open data/preview.html
 ```
 
 Use your own filenames, or collect and save in one command with a date
-offered by the cinema. Omitting the date selects today in Santiago.
+offered by the cinema. Cinemark defaults to today in Santiago. Cinépolis
+defaults to the earliest available day starting today.
 
 ```bash
 uv run suscine --browser --cinema "Cinemark Gran Avenida" --limit 4 --db data/suscine.db

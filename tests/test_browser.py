@@ -2,7 +2,7 @@ from datetime import date, datetime, timedelta
 from unittest.mock import MagicMock
 
 import pytest
-from playwright.sync_api import TimeoutError
+from playwright.sync_api import Error, TimeoutError
 
 from suscine.browser import (
     CINEMA_DRAWER,
@@ -10,8 +10,14 @@ from suscine.browser import (
     PICKER_CINEMA,
     PICKER_CINEMA_LABEL,
     SANTIAGO,
+    AccessChallenge,
+    BrowserStartError,
+    Forbidden,
+    RateLimited,
     collect_schedule,
+    launch_browser,
     movie_candidates,
+    open_public_page,
     read_movie,
     schedule_result,
     select_date,
@@ -254,3 +260,34 @@ def test_midnight_calendar_accepts_explicit_today_and_hoy(monkeypatch):
     tomorrow = tabs.filter.call_args.kwargs["has_text"]
     assert tomorrow.search("MAR 15/DIC")
     assert not tomorrow.search("HOY")
+
+
+@pytest.mark.parametrize(
+    ("status", "title", "error"),
+    [(403, "", Forbidden), (429, "", RateLimited), (200, "Just a moment...", AccessChallenge)],
+)
+def test_block_diagnostics(status, title, error):
+    page = MagicMock()
+    page.url = "https://cinepolis.com/cl"
+    page.goto.return_value.status = status
+    page.title.return_value = title
+    with pytest.raises(error):
+        open_public_page(page, page.url)
+    page.goto.assert_called_once()
+
+
+def test_browser_channel_and_startup_error(monkeypatch):
+    playwright = MagicMock()
+    launch = playwright.chromium.launch
+    monkeypatch.delenv("SUSCINE_BROWSER", raising=False)
+    launch_browser(playwright, headless=False)
+    launch.assert_called_once_with(channel="chrome", headless=False)
+    monkeypatch.setenv("SUSCINE_BROWSER", "chromium")
+    launch_browser(playwright, headless=True)
+    launch.assert_called_with(channel="chromium", headless=True)
+    launch.side_effect = Error("internal details")
+    with pytest.raises(BrowserStartError, match="Cannot start chromium"):
+        launch_browser(playwright, headless=False)
+    monkeypatch.setenv("SUSCINE_BROWSER", "invalid")
+    with pytest.raises(ValueError, match="SUSCINE_BROWSER"):
+        launch_browser(playwright, headless=False)

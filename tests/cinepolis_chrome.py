@@ -1,6 +1,7 @@
 """Exercise the Cinépolis selectors in Chrome with no external requests."""
 
-from datetime import date
+from datetime import date, datetime
+from unittest.mock import patch
 
 import pytest
 from playwright.sync_api import sync_playwright
@@ -75,6 +76,10 @@ def test_cinema_selection_and_date_refresh():
         (row,) = result["movies"][0]["screenings"]
         assert row["local_time"] == "00:00"
         assert row["format"] == "4DX + 3D"
+        with patch("suscine.cinepolis.datetime", wraps=datetime) as clock:
+            clock.now.return_value = datetime(2026, 12, 16, 0, 10)
+            automatic = read_schedule(page, "Norte", None)
+            assert automatic["capture_scope"]["date"] == "2026-12-16"
         with pytest.raises(ValueError, match="unavailable"):
             read_schedule(page, "Norte", date(2026, 12, 17))
         browser.close()

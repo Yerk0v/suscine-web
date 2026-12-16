@@ -37,7 +37,7 @@ Press Ctrl+C to stop the demo. Each run starts with a fresh database.
 
 ## Use real showtimes
 
-Install Google Chrome, then collect today's listings for one cinema.
+Install Google Chrome, then collect the first available schedule for one cinema.
 This example saves the schedule in `data/suscine.db` and starts the viewer.
 
 ```bash
@@ -79,6 +79,10 @@ uv run suscine worker --port 8080 --send  # check now, then hourly, and email ma
 Leave the worker running while you want alerts. Press Ctrl+C to stop.
 The [worker guide](docs/reference.md#local-worker) explains which cinemas
 and dates it checks and how to change the interval.
+
+To run Cinépolis without opening windows on your desktop, use the
+[Docker worker](docs/reference.md#docker-worker). It runs Chromium on a
+virtual Linux display and can share the local viewer’s SQLite files.
 
 ## Learn more
 
