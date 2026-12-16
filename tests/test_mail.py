@@ -144,3 +144,20 @@ def test_gmail_transport(monkeypatch, tmp_path):
         assert client.starttls.call_args.kwargs["context"].check_hostname
         client.login.assert_called_once_with("test@example.cl", "fakepass")
         assert client.send_message.call_args.args[0].get_content().strip() == "Función"
+
+
+def test_html_and_plain_text_have_the_same_confirmation_links(tmp_path):
+    mail = Mail("sender@example.cl", "fake", "Suscine")
+    poster = "https://example.com/film.jpg"
+    watch = WATCH.model_copy(update={"title": "<Test> & Film"})
+    with patch("suscine.mail.smtplib.SMTP") as smtp:
+        result = change_alert(tmp_path / "alerts.db", "POST", "", watch, mail, 8080, poster)
+        message = smtp.return_value.__enter__.return_value.send_message.call_args.args[0]
+    plain = message.get_body(preferencelist=("plain",)).get_content()
+    html = message.get_body(preferencelist=("html",)).get_content()
+    challenge = plain.split("&confirmar=")[1].split()[0]
+    manage = f"http://127.0.0.1:8080/#alerta={result['token']}"
+    assert f'href="{manage}&amp;confirmar={challenge}"' in html
+    assert f'href="{manage}"' in html
+    assert "&lt;Test&gt; &amp; Film" in html and "<Test>" not in html
+    assert poster in html

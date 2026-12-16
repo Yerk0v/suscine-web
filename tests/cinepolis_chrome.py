@@ -83,3 +83,33 @@ def test_cinema_selection_and_date_refresh():
         with pytest.raises(ValueError, match="unavailable"):
             read_schedule(page, "Norte", date(2026, 12, 17))
         browser.close()
+
+
+def test_directory_reads_both_pickers_without_opening_schedules():
+    from suscine.browser import PICKER_URL
+    from suscine.venues import cinemark_names, cinepolis_names
+
+    html = """
+    <div id="primary-selector-container"><button>Horarios</button>
+    <button>Elige tu cine</button></div>
+    <button onclick="venues.hidden=false"><span class="mf-locations-flex-1">Sur</span></button>
+    <section id="venues" hidden>
+      <div>2 cines encontrados</div>
+      <p class="mf-locations-font-bold">Sur</p>
+      <p class="mf-locations-font-bold">Sur Premium</p>
+      <button aria-label="Seleccionar otra ciudad" onclick="venues.hidden=true">Volver</button>
+    </section>
+    <div data-testid="remaining-theaters-container">
+      <div data-testid="theater-item-clickable"><p>Cinemark Norte</p><p>City</p></div>
+    </div>
+    """
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(channel="chrome")
+        page = browser.new_page()
+        page.set_default_timeout(3000)
+        page.route("**/*", lambda route: route.abort())
+        for url in [HOME, PICKER_URL]:
+            page.route(url, lambda route: route.fulfill(content_type="text/html", body=html))
+        assert cinepolis_names(page) == ["Sur", "Sur Premium"]
+        assert cinemark_names(page) == ["Cinemark Norte"]
+        browser.close()

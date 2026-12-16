@@ -19,3 +19,6 @@ data/
 *.DS_Store
 
 *.worker.lock
+
+# Optional local Gmail override for Compose
+compose.override.yaml

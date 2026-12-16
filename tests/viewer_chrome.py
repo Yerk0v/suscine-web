@@ -162,11 +162,33 @@ def test_search_and_manage_from_another_browser(page, viewer):
     other.close()
 
 
-def test_confirm_and_cancel_by_email(tmp_path, monkeypatch):
+def test_confirm_and_cancel_by_email(tmp_path):
+    from datetime import UTC, datetime, timedelta
     from unittest.mock import Mock
 
+    from suscine.notify import notify
+    from suscine.storage import save_capture
+
     mail = Mock()
-    monkeypatch.setattr("suscine.server.read_feed", lambda *_: [dict(MOVIE, poster_url=None)])
+    database = tmp_path / "test.db"
+    day = datetime.now(UTC).date() + timedelta(days=2)
+
+    def capture(*hours):
+        rows = [
+            dict(
+                cinema=MOVIE["cinema"],
+                local_date=str(day),
+                local_time=hour,
+                timezone="America/Santiago",
+                language="Doblada",
+                format="2D",
+            )
+            for hour in hours
+        ]
+        movie = dict(title=MOVIE["title"], status="observed", screenings=rows)
+        save_capture(database, MOVIE["cinema"], day, datetime.now(UTC), {MOVIE["url"]: movie})
+
+    capture("15:00")
     with local_server(tmp_path / "test.db", 0, None, [], mail) as server, sync_playwright() as pw:
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -188,6 +210,14 @@ def test_confirm_and_cancel_by_email(tmp_path, monkeypatch):
             page.get_by_role("button", name="Editar", exact=True).click()
             assert not page.locator("#email").is_editable()
             page.click("#close")
+            capture("15:00", "19:00")
+            assert notify(database, server.server_port, mail) == 1
+            assert notify(database, server.server_port, mail) == 0
+            page.goto("about:blank")
+            page.set_content(mail.send.call_args.kwargs["html"])
+            expect(page.locator("body")).to_contain_text("19:00")
+            page.get_by_text("Editar o cancelar mi alerta").click()
+            expect(page.locator(".watch")).to_have_count(1)
             page.get_by_role("button", name="Cancelar alerta").click()
             expect(page.locator(".watch")).to_have_count(0)
             browser.close()

@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from suscine.browser import SANTIAGO
-from suscine.mail import Mail, link
+from suscine.mail import Mail, email_html, link
 from suscine.storage import read_schedules
 from suscine.subscriptions import Subscription, digest
 
@@ -26,7 +26,7 @@ def matches(watch: Subscription, event: dict) -> bool:
 def current_events(database: Path, now: datetime):
     # An added screening might have disappeared before the next delivery run.
     current = {
-        (row["url"], row["cinema"], row["date"], *screening)
+        (row["url"], row["cinema"], row["date"], *screening): row["poster_url"]
         for row in read_schedules(database)
         for screening in row["times"] or []
     }
@@ -37,6 +37,7 @@ def current_events(database: Path, now: datetime):
             start = datetime.fromisoformat(f"{day}T{hour}").replace(tzinfo=SANTIAGO)
             key = (event["url"], event["cinema"], day, hour, event["format"], event["language"])
             if start > now and key in current:
+                event["poster_url"] = current[key]
                 yield event, observed
 
 
@@ -108,4 +109,11 @@ def send_showtime(mail: Mail, watch: Subscription, event: dict, manage: str) -> 
         f"{event['local_date']} a las {event['local_time']} "
         f"(hora de Chile)\n{details}\n\n"
         f"Edita o cancela esta alerta:\n{manage}",
+        html=email_html(
+            event["movie"] or watch.title,
+            f"{chain} · {event['cinema']}\n"
+            f"{event['local_date']} a las {event['local_time']}\n{details}",
+            manage,
+            poster=event.get("poster_url"),
+        ),
     )

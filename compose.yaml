@@ -1,0 +1,30 @@
+x-app: &app
+  image: suscine:local
+  build: .
+  init: true
+  restart: unless-stopped
+  volumes:
+    - ./data/compose:/app/data
+  logging:
+    driver: json-file
+    options:
+      max-size: "5m"
+      max-file: "3"
+
+services:
+  web:
+    <<: *app
+    entrypoint: ["suscine"]
+    command: ["serve", "--bind", "0.0.0.0", "--port", "8080"]
+    ports:
+      - "127.0.0.1:8080:8080"
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8080/', timeout=3).close()"]
+      interval: 30s
+      start_period: 5s
+      timeout: 5s
+      retries: 3
+  worker:
+    <<: *app
+    command: ["worker", "--port", "8080"]
+    shm_size: 512mb

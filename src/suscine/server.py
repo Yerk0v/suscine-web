@@ -12,6 +12,7 @@ from suscine.auth import LIFETIME, Auth
 from suscine.feed import read_feed
 from suscine.mail import Mail
 from suscine.subscriptions import DuplicateAlert, Subscription, change_alert
+from suscine.venues import saved_venues
 
 TEMPLATE = Path(__file__).with_name("template.html")
 
@@ -80,6 +81,7 @@ class ScheduleHandler(BaseHTTPRequestHandler):
     def subscription(self) -> None:
         token = self.headers.get("X-Subscription-Token", "")
         watch = None
+        poster = None
         try:
             method = "CONFIRM" if self.path == "/subscriptions/confirm" else self.command
             if method in {"POST", "PUT"}:
@@ -89,12 +91,21 @@ class ScheduleHandler(BaseHTTPRequestHandler):
                 watch = Subscription.model_validate_json(self.rfile.read(length))
                 if self.mail and method == "POST":
                     catalog = read_feed(self.database, self.exports)
-                    if not any(
-                        row["url"] == watch.url and row["title"] == watch.title for row in catalog
-                    ):
+                    movie = next(
+                        (
+                            row
+                            for row in catalog
+                            if row["url"] == watch.url and row["title"] == watch.title
+                        ),
+                        None,
+                    )
+                    if movie is None:
                         raise ValueError("Unknown movie")
+                    poster = movie.get("poster_url")
             path = self.database.with_suffix(".subscriptions.db")
-            result = change_alert(path, method, token, watch, self.mail, self.server.server_port)
+            result = change_alert(
+                path, method, token, watch, self.mail, self.server.server_port, poster
+            )
         except DuplicateAlert:
             self.respond(409, '{"error":"Duplicate alert"}', "application/json")
         except ValueError:
@@ -138,6 +149,8 @@ class ScheduleHandler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if self.path == "/subscriptions":
             self.subscription()
+        elif path == "/cines.json":
+            self.respond(200, json.dumps(saved_venues(self.database.parent)), "application/json")
         elif path == "/":
             self.respond(200, render_page(email=self.mail is not None), "text/html")
         elif path in {"/api/schedules", "/cartelera.json"}:
@@ -145,6 +158,9 @@ class ScheduleHandler(BaseHTTPRequestHandler):
                 self.auth is None or not self.auth.accepts(self.headers.get("Authorization", ""))
             ):
                 self.respond(401, '{"error":"Sign in required"}', "application/json")
+                return
+            if path == "/cartelera.json" and not self.database.exists() and not self.exports:
+                self.respond(200, "[]", "application/json")
                 return
             try:
                 records = read_feed(self.database, self.exports)
@@ -176,7 +192,13 @@ class ScheduleHandler(BaseHTTPRequestHandler):
 
 
 def local_server(
-    database: Path, port: int, password: str | None, exports: list[Path], mail: Mail | None = None
+    database: Path,
+    port: int,
+    password: str | None,
+    exports: list[Path],
+    mail: Mail | None = None,
+    *,
+    bind: str = "127.0.0.1",
 ) -> ThreadingHTTPServer:
     handler = partial(
         ScheduleHandler,
@@ -185,13 +207,19 @@ def local_server(
         exports=exports,
         mail=mail,
     )
-    return ThreadingHTTPServer(("127.0.0.1", port), handler)
+    return ThreadingHTTPServer((bind, port), handler)
 
 
 def serve(
-    database: Path, port: int, password: str | None, exports: list[Path], mail: Mail | None = None
+    database: Path,
+    port: int,
+    password: str | None,
+    exports: list[Path],
+    mail: Mail | None = None,
+    *,
+    bind: str = "127.0.0.1",
 ) -> None:
-    with local_server(database, port, password, exports, mail) as server:
+    with local_server(database, port, password, exports, mail, bind=bind) as server:
         print(f"Suscine at http://127.0.0.1:{server.server_port}/ (Ctrl+C to stop)", flush=True)
         try:
             server.serve_forever()
