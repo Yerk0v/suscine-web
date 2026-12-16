@@ -204,6 +204,24 @@ recreate the alert. The confirmation token is single-use. Changing the
 address requires a separate alert. Each email includes a private link
 to edit or cancel that alert under **Mis alertas**.
 
+Suscine allows up to five confirmation emails per address and 30 total
+in a rolling hour per subscriptions database. These starting limits are
+for a small private trial. Only successful confirmation sends count.
+Canceling an alert does not reset the count. HTTP 429 asks the viewer to
+wait an hour. Showtime notifications are independent of these limits.
+The database keeps a bounded list of recipient hashes and send times,
+pruning old entries on the next successful confirmation send.
+
+Keep `SUSCINE_PUBLIC_URL` unset during local development. The default
+links open on the computer running the viewer. For a future hosted viewer,
+set the same trusted HTTPS origin in both viewer and worker process
+environments, for example `https://alerts.example.cl`. Only a hostname
+without credentials, custom port, query, path or fragment is accepted.
+Verify ownership of that hostname before enabling email. The application
+never builds private links from incoming request headers. The updated
+`compose.email.yaml` passes the variable through to both services. Existing
+local overrides can stay unchanged for loopback use.
+
 After collecting new schedules into SQLite, use the same database and
 port as the viewer. JSON files passed only to `serve --cinepolis` are
 display-only. Use `store` or collect with `--db` to generate events.
