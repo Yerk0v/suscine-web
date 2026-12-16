@@ -82,7 +82,8 @@ Keep your management link private. Anyone with it can edit or cancel that alert.
 
 The first check for a movie, cinema and date saves a starting schedule.
 Run the collection command again later for the same date to detect new
-showtimes. Preview how many messages would go out before sending them.
+showtimes. Each check sends at most one email per alert, even if 21 new
+showtimes match. Preview how many emails would go out before sending them.
 
 ```bash
 uv run suscine notify --port 8080

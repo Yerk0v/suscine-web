@@ -4,7 +4,7 @@ import json
 import secrets
 import sqlite3
 from contextlib import closing
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 from suscine.browser import SANTIAGO
@@ -48,7 +48,7 @@ def notify(
     *,
     verified: set[tuple[str, str, str]] | None = None,
 ) -> int:
-    """Count matches by default. Serialize delivery claims across local runs."""
+    """Count emails by default. Serialize delivery claims across local runs."""
     path = database.with_suffix(".subscriptions.db")
     if not path.exists() or not database.exists():
         return 0
@@ -60,60 +60,88 @@ def notify(
         ).fetchone():
             return 0  # Older databases contain only unverified local subscriptions.
         db.execute("PRAGMA foreign_keys=ON")
-        for event, observed in current_events(database, datetime.now(UTC)):
-            scope = (event["url"], event["cinema"], event["local_date"])
-            if verified is not None and scope not in verified:
-                continue
-            seen = set()
-            candidates = db.execute(
-                "SELECT id FROM confirmations WHERE confirmed <= ? ORDER BY confirmed",
-                (observed,),
-            ).fetchall()
-            for (key,) in candidates:
-                with db:
-                    if mail:
-                        db.execute("BEGIN IMMEDIATE")
-                    row = db.execute(
-                        "SELECT email, preferences FROM subscriptions WHERE id=?", (key,)
-                    ).fetchone()
-                    if not row:
+        events = [
+            (event, observed)
+            for event, observed in current_events(database, datetime.now(UTC))
+            if verified is None or (event["url"], event["cinema"], event["local_date"]) in verified
+        ]
+        if not events:
+            return 0
+        alerts = db.execute(
+            "SELECT id, confirmed FROM confirmations WHERE confirmed IS NOT NULL "
+            "ORDER BY confirmed, id"
+        ).fetchall()
+        seen = set()
+        for key, confirmed in alerts:
+            with db:
+                if mail:
+                    db.execute("BEGIN IMMEDIATE")
+                row = db.execute(
+                    "SELECT email, preferences FROM subscriptions WHERE id=?", (key,)
+                ).fetchone()
+                if not row:
+                    continue
+                email, preferences = row
+                watch = Subscription(email=email, **json.loads(preferences))
+                recipient = digest(email.casefold())
+                pending = []
+                for event, observed in events:
+                    if confirmed > observed or not matches(watch, event):
                         continue
-                    email, preferences = row
-                    watch = Subscription(email=email, **json.loads(preferences))
-                    recipient = digest(email.casefold())
-                    if recipient in seen or not matches(watch, event):
-                        continue
-                    seen.add(recipient)
                     pair = (event["event_id"], recipient)
-                    if db.execute(
-                        "SELECT 1 FROM deliveries WHERE event=? AND recipient=?", pair
-                    ).fetchone():
+                    # Preview has no delivery rows for earlier alerts in this run.
+                    if (
+                        pair in seen
+                        or db.execute(
+                            "SELECT 1 FROM deliveries WHERE event=? AND recipient=?", pair
+                        ).fetchone()
+                    ):
                         continue
-                    if mail:
-                        token = secrets.token_urlsafe(32)
-                        send_showtime(mail, watch, event, link(port, token))
-                        db.execute(
-                            "INSERT INTO deliveries VALUES(?,?,?,?)", (*pair, digest(token), key)
-                        )
-                    count += 1
+                    seen.add(pair)
+                    pending.append(event)
+                if not pending:
+                    continue
+                if mail:
+                    token = secrets.token_urlsafe(32)
+                    send_showtimes(mail, watch, pending, link(port, token))
+                    # One unique management link per email, one receipt per screening.
+                    db.executemany(
+                        "INSERT INTO deliveries(event,recipient,management,id) VALUES(?,?,?,?)",
+                        (
+                            (event["event_id"], recipient, digest(token) if i == 0 else None, key)
+                            for i, event in enumerate(pending)
+                        ),
+                    )
+                count += 1
     return count
 
 
-def send_showtime(mail: Mail, watch: Subscription, event: dict, manage: str) -> None:
-    details = " · ".join(filter(None, [event["language"], event["format"]]))
+def schedule_text(events: list[dict]) -> str:
+    groups = {}
+    for event in events:
+        key = (event["local_date"], event["cinema"], event["language"], event["format"] or "")
+        groups.setdefault(key, []).append(event["local_time"])
+
+    sections = []
+    for (day, cinema, language, fmt), times in sorted(groups.items()):
+        details = " · ".join(filter(None, [language, fmt]))
+        sections.append(
+            f"{date.fromisoformat(day):%d-%m-%Y} · {cinema}\n{details}\n{' · '.join(sorted(times))}"
+        )
+    return "\n\n".join(sections)
+
+
+def send_showtimes(mail: Mail, watch: Subscription, events: list[dict], manage: str) -> None:
+    title = events[0]["movie"] or watch.title
+    heading = "Nueva función" if len(events) == 1 else f"{len(events)} nuevas funciones"
     chain = "Cinépolis" if watch.chain == "cinepolis" else "Cinemark"
+    details = f"{chain}\n\n{schedule_text(events)}"
     mail.send(
         watch.email,
-        "Suscine · Nueva función",
-        f"{event['movie']}\n{chain} · {event['cinema']}\n"
-        f"{event['local_date']} a las {event['local_time']} "
-        f"(hora de Chile)\n{details}\n\n"
+        f"Suscine · {heading}",
+        f"{title}\n{details}\n\nHorarios en hora de Santiago.\n\n"
         f"Edita o cancela esta alerta:\n{manage}",
         html=email_html(
-            event["movie"] or watch.title,
-            f"{chain} · {event['cinema']}\n"
-            f"{event['local_date']} a las {event['local_time']}\n{details}",
-            manage,
-            poster=event.get("poster_url"),
+            title, details, manage, heading=heading, poster=events[0].get("poster_url")
         ),
     )

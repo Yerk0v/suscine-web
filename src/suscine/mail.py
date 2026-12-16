@@ -55,7 +55,13 @@ def link(port: int, token: str) -> str:
 
 
 def email_html(
-    title: str, details: str, manage: str, *, confirm: str | None = None, poster: str | None = None
+    title: str,
+    details: str,
+    manage: str,
+    *,
+    confirm: str | None = None,
+    poster: str | None = None,
+    heading: str = "Nueva función",
 ) -> str:
     """Render the same actions as the plain text message without tracking links."""
 
@@ -76,14 +82,14 @@ def email_html(
         action = button(confirm, "Confirmar mi correo")
         note = "Si no solicitaste esta alerta, ignora este correo."
     else:
-        heading = "Nueva función"
         action = button(manage.split("#")[0], "Ver cartelera")
         note = "Horarios en hora de Santiago. Revisa la disponibilidad en el cine."
     return f"""<!doctype html>
 <html lang="es-CL"><body style="margin:0;padding:20px;background:#141418">
-<div style="max-width:480px;margin:auto;font:16px/1.5 Arial,sans-serif;color:#fff6e6">
+<div style="max-width:480px;margin:auto;overflow-wrap:anywhere;
+font:16px/1.5 Arial,sans-serif;color:#fff6e6">
 <strong style="color:#ff966d;font-size:22px">Suscine</strong>
-<p>{heading}</p>{image}
+<p>{escape(heading)}</p>{image}
 <h1 style="font-size:26px;line-height:1.2">{escape(title)}</h1>
 <p>{escape(details).replace(chr(10), "<br>")}</p>
 <p>{action}</p>
