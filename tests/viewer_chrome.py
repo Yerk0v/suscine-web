@@ -98,6 +98,7 @@ def test_refresh_recovers_and_updates_filters_without_resetting_draft(page):
 
 
 def test_public_viewer_keeps_draft_and_chain_filters_separate(page):
+    expect(page.locator("#manualHint")).to_be_visible()
     expect(page.locator('input[type="password"]')).to_have_count(0)
     page.fill("#email", "demo@example.cl")
     other = {
@@ -114,8 +115,11 @@ def test_public_viewer_keeps_draft_and_chain_filters_separate(page):
     expect(page.locator("#venues")).not_to_contain_text("La Reina")
     page.click("#close")
     expect(page.locator(".poster")).to_have_count(2)
+    expect(page.locator("#manualNotice")).to_be_visible()
     page.click("[data-chain=cinepolis]")
+    expect(page.locator("#manualNotice")).to_be_hidden()
     page.click(".poster")
+    expect(page.locator("#manualHint")).to_be_hidden()
     page.fill("#email", "demo@example.cl")
     expect(page.locator("#venues")).not_to_contain_text("Cine Norte")
     page.click("#schedule summary")

@@ -142,9 +142,12 @@ def main() -> int:
             prog="suscine discover", description="Refresh cinema names"
         )
         parser.add_argument("--db", type=Path, default=DEFAULT_DB, help="Save beside this database")
+        parser.add_argument(
+            "--include-cinemark", action="store_true", help="Also refresh Cinemark names"
+        )
         args = parser.parse_args(sys.argv[2:])
         try:
-            discover(args.db.parent)
+            discover(args.db.parent, include_cinemark=args.include_cinemark)
         except (Error, OSError, ValueError) as exc:
             print(f"Cinema discovery failed ({type(exc).__name__})", file=sys.stderr)
             return 1

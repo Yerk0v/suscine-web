@@ -44,11 +44,14 @@ def cinepolis_names(page: Page) -> list[str]:
     return names
 
 
-def discover(directory: Path) -> None:
+def discover(directory: Path, *, include_cinemark: bool = False) -> None:
+    pickers = [("cinepolis", cinepolis_names)]
+    if include_cinemark:
+        pickers.append(("cinemark", cinemark_names))
     directory.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as playwright:
         with launch_browser(playwright, headless=False) as browser:
-            for chain, read in [("cinepolis", cinepolis_names), ("cinemark", cinemark_names)]:
+            for chain, read in pickers:
                 page = browser.new_page(locale="es-CL", timezone_id=SANTIAGO.key)
                 page.set_default_timeout(12000)
                 names = sorted(set(read(page)))

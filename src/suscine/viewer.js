@@ -52,7 +52,7 @@ function showMovies() {
     grid.replaceChildren();
     const posters = new Map();
     for (const record of captures || []) {
-        if (record.poster_url) posters.set(record.url, record.poster_url);
+        if (record.poster_url && record.chain !== "cinemark") posters.set(record.url, record.poster_url);
     }
     const seen = new Set();
     let headingChain;
@@ -99,6 +99,7 @@ function showMovies() {
         button.onclick = () => openEditor(record);
         grid.append(button);
     }
+    byId("manualNotice").hidden = !live || !grid.querySelector('[data-provider="cinemark"]');
     if (!seen.size && query) grid.textContent = "Sin coincidencias.";
 }
 
@@ -111,6 +112,7 @@ function setOptions(id, values, current = "") {
 
 function openEditor(record, id = null) {
     movie = record;
+    byId("manualHint").hidden = !live || record.chain !== "cinemark";
     byId("chainName").textContent = chainNames[record.chain] || "Cinemark";
     editing = id;
     const watch = alerts.get(id);
@@ -372,6 +374,7 @@ function showAlerts(linked) {
         card.append(label, element("h3", watch.title), element("div", period),
             element("div", watch.cinemas.join(", ") || "Todos los cines"),
             element("small", [watch.language || "Cualquier idioma", watch.format || "Cualquier formato"].join(" · ")));
+        if (live && watch.chain === "cinemark") card.append(element("small", "Revisión automática en pausa"));
         if (watch.email) card.append(element("small", watch.email));
         if (watch.delivery) card.append(element("small", watch.delivery === "active"
             ? "Correo confirmado" : "Pendiente de confirmación · Revisa tu correo"));

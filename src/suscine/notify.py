@@ -114,6 +114,6 @@ def send_showtime(mail: Mail, watch: Subscription, event: dict, manage: str) -> 
             f"{chain} · {event['cinema']}\n"
             f"{event['local_date']} a las {event['local_time']}\n{details}",
             manage,
-            poster=event.get("poster_url"),
+            poster=event.get("poster_url") if watch.chain == "cinepolis" else None,
         ),
     )

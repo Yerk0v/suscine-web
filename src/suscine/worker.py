@@ -32,8 +32,12 @@ def log(message: str) -> None:
     print(datetime.now(SANTIAGO).isoformat(timespec="seconds"), message, flush=True)
 
 
-def plan(database: Path, today: date, days: int) -> list[Lookup]:
+def plan(database: Path, today: date, days: int, *, include_cinemark: bool = False) -> list[Lookup]:
     watches = confirmed_alerts(database.with_suffix(".subscriptions.db"))
+    if not include_cinemark:
+        if any(w.chain == "cinemark" for w in watches):
+            log("chain=cinemark monitoring=paused")
+        watches = [w for w in watches if w.chain == "cinepolis"]
     known = {"cinemark": set(), "cinepolis": set()}
     if database.exists() and any(w.cinemas == [""] for w in watches):
         for row in read_schedules(database):
@@ -72,8 +76,10 @@ def check(database: Path, job: Lookup, result: dict | None = None) -> dict:
     return save_capture(database, *capture)
 
 
-def cycle(database: Path, days: int, port: int, mail: Mail | None) -> bool:
-    jobs = plan(database, datetime.now(SANTIAGO).date(), days)
+def cycle(
+    database: Path, days: int, port: int, mail: Mail | None, *, include_cinemark: bool = False
+) -> bool:
+    jobs = plan(database, datetime.now(SANTIAGO).date(), days, include_cinemark=include_cinemark)
     log(f"lookups={len(jobs)} delivery={'send' if mail else 'preview'}")
     blocked = set()
     verified = set()
@@ -136,6 +142,11 @@ def main(argv: list[str]) -> int:
     parser.add_argument(
         "--days", type=int, default=7, help="Any-date window including today (1–14)"
     )
+    parser.add_argument(
+        "--include-cinemark",
+        action="store_true",
+        help="Include Cinemark in an explicit --plan or --once only",
+    )
     parser.add_argument("--once", action="store_true", help="Run one collection cycle and exit")
     parser.add_argument(
         "--plan", action="store_true", help="List lookups without collecting or sending"
@@ -146,12 +157,19 @@ def main(argv: list[str]) -> int:
     args = parser.parse_args(argv)
     if args.interval < 1 or not 1 <= args.days <= 14 or not 1 <= args.port <= 65535:
         parser.error("Use a positive interval, 1–14 days and a port between 1 and 65535")
+    if args.include_cinemark and not (args.plan or args.once):
+        parser.error("Cinemark requires --plan or --once")
     if args.plan and args.send:
         parser.error("--plan cannot be combined with --send")
     database = args.db.resolve()
     try:
         if args.plan:
-            jobs = plan(database, datetime.now(SANTIAGO).date(), args.days)
+            jobs = plan(
+                database,
+                datetime.now(SANTIAGO).date(),
+                args.days,
+                include_cinemark=args.include_cinemark,
+            )
             for job in jobs:
                 log(f"{job.day} {job.chain} {job.cinema!r} {job.slug or 'all movies'}")
             log(f"lookups={len(jobs)}")
@@ -167,7 +185,9 @@ def main(argv: list[str]) -> int:
             while True:
                 started = time.monotonic()
                 try:
-                    success = cycle(database, args.days, args.port, mail)
+                    success = cycle(
+                        database, args.days, args.port, mail, include_cinemark=args.include_cinemark
+                    )
                 except (ValueError, OSError, sqlite3.Error) as exc:
                     log(f"cycle=failed error={type(exc).__name__}")
                     success = False

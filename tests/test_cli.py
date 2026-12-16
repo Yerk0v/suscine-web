@@ -208,3 +208,23 @@ def test_picker_associates_only_validated_poster_links():
     assert first["poster_url"].endswith("HO123.jpg&w=640&q=75")
     assert second["poster_url"] == "https://cdn.cinemark.cl/content/posters/HO456.jpg"
     assert "poster_url" not in third
+
+
+def test_discovery_skips_cinemark_and_preserves_cache(tmp_path, monkeypatch):
+    from unittest.mock import MagicMock, Mock
+
+    from suscine import venues
+
+    cache = tmp_path / "cinemark.venues.json"
+    cache.write_text('["Saved"]')
+    monkeypatch.setattr(venues, "sync_playwright", MagicMock())
+    monkeypatch.setattr(venues, "launch_browser", MagicMock())
+    monkeypatch.setattr(venues, "cinepolis_names", lambda page: ["La Reina"])
+    monkeypatch.setattr(venues, "cinemark_names", Mock(return_value=["Updated"]))
+    monkeypatch.setattr(sys, "argv", ["suscine", "discover", "--db", str(tmp_path / "test.db")])
+    assert main() == 0
+    venues.cinemark_names.assert_not_called()
+    assert venues.saved_venues(tmp_path) == {"cinepolis": ["La Reina"], "cinemark": ["Saved"]}
+    sys.argv.append("--include-cinemark")
+    assert main() == 0
+    assert venues.saved_venues(tmp_path)["cinemark"] == ["Updated"]

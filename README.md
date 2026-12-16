@@ -4,7 +4,10 @@ Find a movie at Cinemark or Cinépolis in Chile and get an email when a new
 showtime matches your plans. Pick the cinemas, dates, language and format
 you want. No account required.
 
-Suscine runs locally. You decide when to check schedules and send alerts.
+The recurring worker checks **Cinépolis only**. Cinemark monitoring is
+paused. Existing Cinemark schedules and alerts stay available for manual
+review. After upgrading, rebuild the image and recreate containers before
+using Compose. Restarting an older container keeps its previous behavior.
 
 ![Suscine’s desktop catalog with movie search, chain filters and four illustrated demo posters](docs/images/catalog.jpg)
 
@@ -47,8 +50,8 @@ docker compose run --rm worker discover
 docker compose run --rm worker cinepolis --cinema "La Reina" --db data/suscine.db
 ```
 
-Open [Suscine](http://127.0.0.1:8080/). The directory lists cinemas from
-both chains. Select individual venues to start tracking them. **Todos**
+Open [Suscine](http://127.0.0.1:8080/). Discovery refreshes Cinépolis
+names and keeps any previously saved Cinemark names. Select individual venues to start tracking them. **Todos**
 covers the chain's venues with saved schedules.
 
 For real email, configure Gmail in `.env` and copy `compose.email.yaml` to

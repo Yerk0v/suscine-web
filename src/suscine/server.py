@@ -101,7 +101,8 @@ class ScheduleHandler(BaseHTTPRequestHandler):
                     )
                     if movie is None:
                         raise ValueError("Unknown movie")
-                    poster = movie.get("poster_url")
+                    if watch.chain == "cinepolis":
+                        poster = movie.get("poster_url")
             path = self.database.with_suffix(".subscriptions.db")
             result = change_alert(
                 path, method, token, watch, self.mail, self.server.server_port, poster

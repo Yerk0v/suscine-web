@@ -224,6 +224,17 @@ commit can cause a duplicate. For automatic checks, run the worker below.
 
 ### Local worker
 
+**Cinemark monitoring is paused.** Recurring runs check only Cinépolis,
+including when sending email. The worker skips Cinemark before expanding
+date ranges. The viewer keeps stored schedules and uses local artwork for
+Cinemark. You can still edit or cancel existing alerts.
+
+For a read-only comparison, `worker --plan --include-cinemark` lists both
+chains without network access. The worker accepts `--include-cinemark`
+only with `--plan` or an explicit `--once`. A one-time run can still make
+many requests. Leave Cinemark disabled while access is restricted.
+Direct Cinemark collector commands still contact the site.
+
 Run the viewer with `--email` and confirm a subscription first. In another
 terminal, use the same `--db` path and viewer `--port` (defaults are
 `data/suscine.db` and 8000). The worker reads SQLite directly. The viewer
@@ -281,7 +292,6 @@ docker compose build web
 docker compose up -d --wait
 docker compose run --rm worker discover
 docker compose run --rm worker cinepolis --cinema "La Reina" --db data/suscine.db
-docker compose run --rm worker --browser --cinema "Cinemark Gran Avenida" --limit 3 --db data/suscine.db
 ```
 
 Both services mount `data/compose/` at `/app/data`. Schedules, cinema names,
@@ -289,8 +299,8 @@ private subscription records and delivery history survive container recreation.
 Native Python commands use a different database by default. Keep the folder
 private. Build again and run `docker compose up -d` after code changes.
 
-**Discover** reads cinema names from public pickers without collecting each
-cinema's schedules. Refresh the page after running it. To update the native
+**Discover** reads Cinépolis names without collecting schedules. It leaves
+cached Cinemark names unchanged unless you explicitly pass `--include-cinemark`. Refresh the page after running it. To update the native
 Python viewer, use `uv run suscine discover`. A named venue can be selected
 before its schedule is stored. Its first successful observation establishes
 a baseline. **Todos** remains limited to cinemas with saved schedules.

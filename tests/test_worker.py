@@ -87,7 +87,7 @@ def test_plan_uses_active_dates_chain_and_shared_lookups(db, monkeypatch):
     subscribe(db, url=CINEPOLIS + "-two")
     subscribe(db, chain="cinemark", url=CINEMARK)
     subscribe(db, chain="cinemark", url=CINEMARK + "-two")
-    assert worker.plan(db, TODAY, 1) == sorted(
+    assert worker.plan(db, TODAY, 1, include_cinemark=True) == sorted(
         [Lookup(day, "cinepolis", cinema) for day in [TODAY, DAY] for cinema in ["North", "South"]]
         + [Lookup(DAY, "cinemark", "North", s) for s in ["example", "example-two"]]
     )
@@ -97,7 +97,7 @@ def test_plan_uses_active_dates_chain_and_shared_lookups(db, monkeypatch):
     subscribe(
         db, mode="any", cinemas=[""], chain="cinemark", url=CINEMARK, **{"from": "", "to": ""}
     )
-    assert worker.plan(db, DAY, 3) == sorted(
+    assert worker.plan(db, DAY, 3, include_cinemark=True) == sorted(
         [Lookup(DAY, "cinemark", "North", s) for s in ["example", "example-two"]]
         + [Lookup(DAY, "cinepolis", "South")]
         + [Lookup(DAY + timedelta(days=i), "cinepolis", "North") for i in range(3)]
@@ -113,6 +113,8 @@ def test_collection_delivery_retry_and_cancellation(db, monkeypatch, cinemark, c
     mail = Mock()
     monkeypatch.setattr(worker.Mail, "load", lambda: mail)
     args = ["--once", "--db", str(db), "--port", "8080"]
+    if cinemark:
+        args.append("--include-cinemark")
     assert worker.main(args + ["--send"]) == 0
     if cinemark:
         collector.assert_called_once_with("North", 1, DAY, "example", headless=True)
@@ -151,7 +153,7 @@ def test_throttling_defers_only_one_chain(db, monkeypatch):
         open_public_page(page, "https://www.cinemark.cl/")
     monkeypatch.setattr(worker, "collect_schedule", Mock(side_effect=AccessBlocked()))
     monkeypatch.setattr(worker, "collect", Mock(return_value=capture("North", DAY, "12:00")))
-    assert not worker.cycle(db, 7, 8000, None)
+    assert not worker.cycle(db, 7, 8000, None, include_cinemark=True)
     assert worker.collect_schedule.call_count == 1
     assert worker.collect.call_count == 1
     worker.time.sleep.assert_called_once_with(10)
@@ -212,3 +214,18 @@ def test_cinepolis_reuses_session_and_keeps_other_dates(db, monkeypatch):
     assert not worker.cycle(db, 7, 8000, None)
     assert session.call_count == 2
     assert read_schedules(db) == saved
+
+
+def test_cinemark_paused_without_losing_watches(db, monkeypatch, capsys):
+    subscribe(db, chain="cinemark", url=CINEMARK)
+    subscribe(db)
+    monkeypatch.setattr(worker, "collect", Mock(return_value=capture("North", DAY, "12:00")))
+    args = ["--db", str(db)]
+    assert worker.main(args + ["--once"]) == 0
+    worker.collect_schedule.assert_not_called()
+    worker.collect.assert_called_once()
+    assert "monitoring=paused" in capsys.readouterr().out
+    assert worker.plan(db, TODAY, 7) == [Lookup(DAY, "cinepolis", "North")]
+    assert len(worker.plan(db, TODAY, 7, include_cinemark=True)) == 2
+    with pytest.raises(SystemExit):
+        worker.main(args + ["--include-cinemark"])
