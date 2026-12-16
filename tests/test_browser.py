@@ -12,6 +12,7 @@ from suscine.browser import (
     SANTIAGO,
     AccessChallenge,
     BrowserStartError,
+    DateUnavailable,
     Forbidden,
     RateLimited,
     collect_schedule,
@@ -92,7 +93,7 @@ def test_missing_day_reports_calendar_without_claiming_empty_schedule():
     tabs.filter.return_value.wait_for.side_effect = TimeoutError("Missing day")
     tabs.all_inner_texts.return_value = ["HOY", "LUN\n14/DIC"]
     day = datetime.now(SANTIAGO).date() + timedelta(days=10)
-    with pytest.raises(ValueError, match=f"{day}.*HOY, LUN 14/DIC"):
+    with pytest.raises(DateUnavailable, match=f"{day}.*HOY, LUN 14/DIC"):
         select_date(page, day, CINEMA)
     tabs.filter.return_value.click.assert_not_called()
 
@@ -145,7 +146,7 @@ def test_four_movie_batch_keeps_results_independent(monkeypatch):
     playwright = MagicMock()
     monkeypatch.setattr("playwright.sync_api.sync_playwright", lambda: playwright)
     browser = playwright.__enter__.return_value.chromium.launch.return_value
-    page = browser.new_context.return_value.new_page.return_value
+    page = browser.new_page.return_value
     page.content.return_value = "".join(
         f'<a href="/pelicula/{slug}"><h2>{slug}</h2></a>'
         for slug in ["one", "two", "target", "three", "four"]

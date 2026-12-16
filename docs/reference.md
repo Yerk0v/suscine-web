@@ -253,8 +253,10 @@ every venue saved for the chain in SQLite. To include venues shown only
 through JSON exports, save them with `uv run suscine store cinepolis.json`
 or select individual cinemas when creating the alert.
 
-Cinemark uses headless Chrome for one movie per cinema and day. Cinépolis
-selects each cinema once per cycle and reuses the page across requested dates.
+Cinemark opens one headless Chrome session per cinema and movie per cycle.
+For example, checking one movie at two cinemas over seven days takes two
+sessions and 14 date checks. Cinépolis lists all movies together, so it
+uses one session per cinema. Both reuse the page across requested dates.
 Each day must pass its own checks. An unlisted date is logged and skipped.
 If the cinema shows an empty listing without date tabs, the worker logs
 `EmptyListing` and defers the remaining dates for that cinema. It preserves
