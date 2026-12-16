@@ -61,6 +61,32 @@ function tomorrow(tab) {
 """
 
 
+def test_multiple_dates_and_empty_venue_on_one_page():
+    from suscine.cinepolis import EmptyListing, read_day, select_cinema
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(channel="chrome")
+        page = browser.new_page()
+        page.set_default_timeout(3000)
+        page.route("**/*", lambda route: route.abort())
+        page.route(HOME, lambda route: route.fulfill(content_type="text/html", body=PAGE))
+        source = select_cinema(page, "Norte")
+        for day, hour in [(15, "19:00"), (16, "00:00")]:
+            result = read_day(page, "Norte", source, date(2026, 12, day))
+            assert result["movies"][0]["screenings"][0]["local_time"] == hour
+        empty = PAGE.replace(
+            'class="mf-schedules-date-item', 'hidden class="mf-schedules-date-item'
+        )
+        empty = empty.replace(
+            '<div id="movies-list-content">',
+            '<p>¡Ups! No encontramos funciones disponibles</p><div id="movies-list-content">',
+        )
+        page.route(HOME, lambda route: route.fulfill(content_type="text/html", body=empty))
+        with pytest.raises(EmptyListing):
+            select_cinema(page, "Norte")
+        browser.close()
+
+
 def test_cinema_selection_and_date_refresh():
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(channel="chrome")

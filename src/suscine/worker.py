@@ -4,13 +4,14 @@ import argparse
 import json
 import sqlite3
 import time
+from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from suscine.browser import SANTIAGO, AccessBlocked, BrowserStartError, collect_schedule
 from suscine.captures import CinepolisCapture
-from suscine.cinepolis import collect
+from suscine.cinepolis import DateUnavailable, cinema_session, collect
 from suscine.diff import parse_capture
 from suscine.mail import Mail
 from suscine.notify import notify
@@ -55,9 +56,10 @@ def plan(database: Path, today: date, days: int) -> list[Lookup]:
     return sorted(jobs)
 
 
-def check(database: Path, job: Lookup) -> dict:
+def check(database: Path, job: Lookup, result: dict | None = None) -> dict:
     if job.chain == "cinepolis":
-        result = collect(job.cinema, job.day)
+        if result is None:
+            result = collect(job.cinema, job.day)
         capture = CinepolisCapture.model_validate_json(json.dumps(result), strict=True).as_capture()
     else:
         result = collect_schedule(job.cinema, 1, job.day, job.slug, headless=True)
@@ -76,26 +78,46 @@ def cycle(database: Path, days: int, port: int, mail: Mail | None) -> bool:
     blocked = set()
     verified = set()
     attempted = failed = added = 0
-    for index, job in enumerate(jobs, 1):
-        if job.chain in blocked:
+
+    # Only Cinépolis exposes multiple dates on a single venue page.
+    batches: dict[Lookup | str, list[Lookup]] = {}
+    for job in jobs:
+        key = job.cinema if job.chain == "cinepolis" else job
+        batches.setdefault(key, []).append(job)
+
+    for targets in batches.values():
+        job = targets[0]
+        chain = job.chain
+        if chain in blocked:
             continue
         if attempted:
             time.sleep(10)
-        attempted += 1
-        log(f"lookup={index}/{len(jobs)} chain={job.chain} day={job.day}")
         try:
-            changes = check(database, job)
-            for url in changes["baseline"] + changes["compared"]:
-                verified.add((url, job.cinema, job.day.isoformat()))
-            added += len(changes["events"])
-            if changes["skipped"]:
-                failed += 1
-                log(f"chain={job.chain} day={job.day} result=unverified")
+            attempted += 1
+            session = cinema_session(job.cinema) if len(targets) > 1 else nullcontext(None)
+            with session as read:
+                for index, job in enumerate(targets):
+                    if index:
+                        time.sleep(10)
+                        attempted += 1
+                    log(f"lookup={attempted}/{len(jobs)} chain={chain} day={job.day}")
+                    try:
+                        changes = check(database, job, read(job.day) if read else None)
+                    except DateUnavailable:
+                        failed += 1
+                        log(f"chain={chain} day={job.day} result=unlisted")
+                        continue
+                    for url in changes["baseline"] + changes["compared"]:
+                        verified.add((url, job.cinema, job.day.isoformat()))
+                    added += len(changes["events"])
+                    if changes["skipped"]:
+                        failed += 1
+                        log(f"chain={chain} day={job.day} result=unverified")
         except (ValueError, OSError, sqlite3.Error) as exc:
             failed += 1
             if isinstance(exc, (AccessBlocked, BrowserStartError)):
-                blocked.add(job.chain)
-            log(f"chain={job.chain} day={job.day} error={type(exc).__name__}")
+                blocked.add(chain)
+            log(f"chain={chain} cinema={job.cinema!r} day={job.day} error={type(exc).__name__}")
     log(f"attempted={attempted} failed={failed} deferred={len(jobs) - attempted} events={added}")
     count = notify(database, port, mail, verified=verified) if verified else 0
     log(f"{'sent' if mail else 'would_send'}={count}")

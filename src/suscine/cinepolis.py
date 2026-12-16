@@ -1,7 +1,10 @@
 """Read one Cinépolis Chile cinema and day from the public Horarios view."""
 
 import re
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, date, datetime
+from functools import partial
 from urllib.parse import parse_qs, urlsplit
 
 from playwright.sync_api import Error, Page, TimeoutError, sync_playwright
@@ -116,7 +119,15 @@ def first_listed_day(labels: list[str], today: date) -> date:
     return min(candidates)
 
 
-def read_schedule(page: Page, cinema: str, day: date | None) -> dict:
+class EmptyListing(ValueError):
+    """No date tabs were available. This is not a confirmed empty day."""
+
+
+class DateUnavailable(ValueError):
+    """The selected venue does not list this day."""
+
+
+def select_cinema(page: Page, cinema: str) -> str:
     open_public_page(page, HOME)
     panel = page.locator("#primary-selector-container")
     panel.get_by_text("Horarios", exact=True).click()
@@ -133,14 +144,33 @@ def read_schedule(page: Page, cinema: str, day: date | None) -> dict:
         raise ValueError("Cannot confirm a single cinema")
 
     tabs = panel.locator(DATES).filter(visible=True)
-    tabs.first.wait_for()
+    empty = panel.get_by_text("No encontramos funciones disponibles", exact=False).filter(
+        visible=True
+    )
+    tabs.or_(empty).first.wait_for()
+    if not tabs.count():
+        raise EmptyListing("No date tabs available for this cinema")
+    return source
+
+
+def read_schedule(page: Page, cinema: str, day: date | None) -> dict:
+    return read_day(page, cinema, select_cinema(page, cinema), day)
+
+
+def read_day(page: Page, cinema: str, source: str, day: date | None) -> dict:
+    panel = page.locator("#primary-selector-container")
+    selected = panel.locator("button").get_by_text(cinema, exact=True).filter(visible=True)
+    if page.url != source or not selected.is_visible():
+        raise ValueError("Cinema changed before date selection")
+    cinema_id = parse_qs(urlsplit(source).query)["cinema"][0]
+    tabs = panel.locator(DATES).filter(visible=True)
     if day is None:
         day = first_listed_day(tabs.all_inner_texts(), datetime.now(SANTIAGO).date())
     label = re.compile(rf"^0?{day.day}\s+{MONTHS[day.month - 1]}$", re.I)
     target = tabs.filter(has=page.get_by_text(label))
     if target.count() != 1:
         offered = ", ".join(s.strip().split("\n")[-1] for s in tabs.all_inner_texts())
-        raise ValueError(f"Date {day} unavailable. Visible dates: {offered}")
+        raise DateUnavailable(f"Date {day} unavailable. Visible dates: {offered}")
     active = panel.locator(ACTIVE).filter(visible=True)
     if not target.and_(active).count():
         target.click()
@@ -161,12 +191,12 @@ def read_schedule(page: Page, cinema: str, day: date | None) -> dict:
         or not target.and_(active).count()
     ):
         raise ValueError("Cinema or date changed during capture")
-    movies = parse_movies(snapshot, cinema, ids[0], day)
+    movies = parse_movies(snapshot, cinema, cinema_id, day)
     return {
         "source_kind": "cinepolis",
         "source_url": source,
         "observed_at": datetime.now(UTC).isoformat(),
-        "capture_scope": {"cinema": cinema, "cinema_id": ids[0], "date": day.isoformat()},
+        "capture_scope": {"cinema": cinema, "cinema_id": cinema_id, "date": day.isoformat()},
         "movies": movies,
     }
 
@@ -175,21 +205,24 @@ class ScheduleTimeout(ValueError):
     """The visible schedule could not be verified in time."""
 
 
+@contextmanager
+def cinema_session(cinema: str) -> Iterator[Callable[[date | None], dict]]:
+    """Select a venue once and keep its page open across date checks."""
+    try:
+        with sync_playwright() as playwright:
+            with launch_browser(playwright, headless=False) as browser:
+                page = browser.new_page(locale="es-CL", timezone_id=SANTIAGO.key)
+                page.set_default_timeout(12000)
+                source = select_cinema(page, cinema)
+                yield partial(read_day, page, cinema, source)
+    except TimeoutError as exc:
+        raise ScheduleTimeout(f"Could not verify {cinema}: {exc.message[:240]}") from None
+    except Error as exc:
+        raise ValueError(f"Browser: {exc.message.splitlines()[0]}") from None
+
+
 def collect(cinema: str, day: date | None) -> dict:
     if not cinema or (day is not None and day < datetime.now(SANTIAGO).date()):
         raise ValueError("Provide a cinema and a current or future Santiago date")
-    try:
-        with sync_playwright() as playwright:
-            browser = launch_browser(playwright, headless=False)
-            try:
-                page = browser.new_page(locale="es-CL", timezone_id=SANTIAGO.key)
-                page.set_default_timeout(12000)
-                return read_schedule(page, cinema, day)
-            finally:
-                browser.close()
-    except TimeoutError as exc:
-        raise ScheduleTimeout(
-            f"Could not verify {cinema} on {day or 'the first listed day'}: {exc.message[:240]}"
-        ) from None
-    except Error as exc:
-        raise ValueError(f"Chrome: {exc.message.splitlines()[0]}") from None
+    with cinema_session(cinema) as read:
+        return read(day)

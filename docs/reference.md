@@ -254,7 +254,11 @@ through JSON exports, save them with `uv run suscine store cinepolis.json`
 or select individual cinemas when creating the alert.
 
 Cinemark uses headless Chrome for one movie per cinema and day. Cinépolis
-opens a visible Chrome window and reads all movies for the cinema and day.
+selects each cinema once per cycle and reuses the page across requested dates.
+Each day must pass its own checks. An unlisted date is logged and skipped.
+If the cinema shows an empty listing without date tabs, the worker logs
+`EmptyListing` and defers the remaining dates for that cinema. It preserves
+the previous schedules and retries on the next cycle.
 Overlapping watches share the same lookup. Checks run one at a time with
 a ten-second pause between them. An HTTP 403, 429 or access challenge during
 navigation defers the rest of that chain until the next cycle.
