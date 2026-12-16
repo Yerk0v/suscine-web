@@ -184,3 +184,31 @@ def test_cli_plan_and_recurring_lock(db, monkeypatch, capsys):
 def test_invalid_options(args):
     with pytest.raises(SystemExit):
         worker.main(args)
+
+
+def test_cinepolis_reuses_session_and_keeps_other_dates(db, monkeypatch):
+    from contextlib import nullcontext
+
+    from suscine.cinepolis import EmptyListing
+
+    last = DAY + timedelta(days=2)
+    subscribe(db, mode="range", to=str(last))
+    read = Mock(
+        side_effect=[
+            capture("North", DAY, "12:00"),
+            worker.DateUnavailable(),
+            capture("North", last, "15:00"),
+        ]
+    )
+    session = Mock(return_value=nullcontext(read))
+    monkeypatch.setattr(worker, "cinema_session", session)
+    assert not worker.cycle(db, 7, 8000, None)
+    session.assert_called_once_with("North")
+    assert [c.args[0] for c in read.call_args_list] == [DAY, DAY + timedelta(days=1), last]
+    saved = read_schedules(db)
+    assert [r["date"] for r in saved] == [str(DAY), str(last)]
+
+    session.side_effect = EmptyListing()
+    assert not worker.cycle(db, 7, 8000, None)
+    assert session.call_count == 2
+    assert read_schedules(db) == saved
