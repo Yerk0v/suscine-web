@@ -37,7 +37,7 @@ Press Ctrl+C to stop the demo. Each run starts with a fresh database.
 
 ## Use real showtimes
 
-Install Google Chrome, then collect today's listings for one cinema.
+Install Google Chrome, then collect the first available schedule for one cinema.
 This example saves the schedule in `data/suscine.db` and starts the viewer.
 
 ```bash

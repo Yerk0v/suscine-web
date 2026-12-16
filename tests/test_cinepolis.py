@@ -92,3 +92,14 @@ def test_cli_isolated_export_and_failure_preserves_file(listing, monkeypatch, tm
     listing["movies"] = []
     assert main() == 1
     assert output.read_text() == original
+
+
+def test_default_date_uses_earliest_listing_and_handles_new_year():
+    from suscine.cinepolis import first_listed_day
+
+    tabs = ["Jue\n17 Dic", "Mié\n16 Dic", "01 Ene"]
+    assert first_listed_day(tabs, date(2026, 12, 15)) == DAY
+    assert first_listed_day(tabs, DAY) == DAY
+    assert first_listed_day(tabs, date(2026, 12, 31)) == date(2027, 1, 1)
+    with pytest.raises(ValueError, match="No recognizable"):
+        first_listed_day(["31 Feb", "unknown"], DAY)

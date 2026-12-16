@@ -147,8 +147,7 @@ def main() -> int:
         parser.add_argument(
             "--date",
             type=date.fromisoformat,
-            default=datetime.now(SANTIAGO).date(),
-            help="Listed date in YYYY-MM-DD (default: today in Santiago)",
+            help="Listed date in YYYY-MM-DD (default: earliest listed day from today)",
         )
         parser.add_argument("-o", "--output", type=Path)
         parser.add_argument("--db", type=Path, help="Save the capture to SQLite")
@@ -157,6 +156,8 @@ def main() -> int:
             parser.error("--db and --output must use different files")
         try:
             result = collect(args.cinema.strip(), args.date)
+            if args.date is None:
+                print(f"Selected date: {result['capture_scope']['date']}", file=sys.stderr)
             output = json.dumps(result, ensure_ascii=False, indent=2)
             if args.db:
                 capture = CinepolisCapture.model_validate_json(output, strict=True)

@@ -51,8 +51,11 @@ uv run suscine cinepolis --cinema "La Reina"
 uv run suscine cinepolis --cinema "Plaza Egaña" --date 2026-12-15 -o cinepolis.json
 ```
 
-Replace the example date with a day offered by the cinema. Omitting it uses
-today in Santiago. The command opens a fresh Chrome session, selects one
+Replace the example date with a day offered by the cinema. Without a date,
+Suscine selects today in Santiago if listed, otherwise the earliest upcoming
+date. Explicit dates and worker lookups stay exact.
+
+The command opens a fresh Chrome session, selects one
 cinema and reads all movies with visible showtimes for that day. JSON goes
 to stdout or the output file. The collection summary goes to stderr.
 
@@ -271,7 +274,7 @@ opens on your desktop. Cinemark keeps its headless setting. Outside Docker,
 Suscine uses Google Chrome unless you set `SUSCINE_BROWSER=chromium`.
 
 Build from the repository root. Try one live collection without mounting
-any databases or credentials. The default date is today in Santiago.
+any databases or credentials. The default is the earliest listed day from today in Santiago.
 
 ```bash
 docker build -t suscine:local .
@@ -455,7 +458,8 @@ open data/preview.html
 ```
 
 Use your own filenames, or collect and save in one command with a date
-offered by the cinema. Omitting the date selects today in Santiago.
+offered by the cinema. Cinemark defaults to today in Santiago. Cinépolis
+defaults to the earliest available day starting today.
 
 ```bash
 uv run suscine --browser --cinema "Cinemark Gran Avenida" --limit 4 --db data/suscine.db

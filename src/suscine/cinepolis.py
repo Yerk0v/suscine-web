@@ -97,7 +97,26 @@ def parse_movies(snapshot: dict, cinema: str, cinema_id: str, day: date) -> list
     return movies
 
 
-def read_schedule(page: Page, cinema: str, day: date) -> dict:
+def first_listed_day(labels: list[str], today: date) -> date:
+    """The date tabs omit the year. Movie timestamps verify the chosen year below."""
+    candidates = []
+    for label in labels:
+        match = re.search(r"\b(\d{1,2})\s+([a-z]{3})$", label.strip(), re.I)
+        if not match or match[2].upper() not in MONTHS:
+            continue
+        month = MONTHS.index(match[2].upper()) + 1
+        number = int(match[1])
+        year = today.year + int((month, number) < (today.month, today.day))
+        try:
+            candidates.append(date(year, month, number))
+        except ValueError:
+            continue
+    if not candidates:
+        raise ValueError("No recognizable Cinépolis dates")
+    return min(candidates)
+
+
+def read_schedule(page: Page, cinema: str, day: date | None) -> dict:
     open_public_page(page, HOME)
     panel = page.locator("#primary-selector-container")
     panel.get_by_text("Horarios", exact=True).click()
@@ -115,6 +134,8 @@ def read_schedule(page: Page, cinema: str, day: date) -> dict:
 
     tabs = panel.locator(DATES).filter(visible=True)
     tabs.first.wait_for()
+    if day is None:
+        day = first_listed_day(tabs.all_inner_texts(), datetime.now(SANTIAGO).date())
     label = re.compile(rf"^0?{day.day}\s+{MONTHS[day.month - 1]}$", re.I)
     target = tabs.filter(has=page.get_by_text(label))
     if target.count() != 1:
@@ -154,8 +175,8 @@ class ScheduleTimeout(ValueError):
     """The visible schedule could not be verified in time."""
 
 
-def collect(cinema: str, day: date) -> dict:
-    if not cinema or day < datetime.now(SANTIAGO).date():
+def collect(cinema: str, day: date | None) -> dict:
+    if not cinema or (day is not None and day < datetime.now(SANTIAGO).date()):
         raise ValueError("Provide a cinema and a current or future Santiago date")
     try:
         with sync_playwright() as playwright:
@@ -167,6 +188,8 @@ def collect(cinema: str, day: date) -> dict:
             finally:
                 browser.close()
     except TimeoutError as exc:
-        raise ScheduleTimeout(f"Could not verify {cinema} on {day}: {exc.message[:240]}") from None
+        raise ScheduleTimeout(
+            f"Could not verify {cinema} on {day or 'the first listed day'}: {exc.message[:240]}"
+        ) from None
     except Error as exc:
         raise ValueError(f"Chrome: {exc.message.splitlines()[0]}") from None
