@@ -23,36 +23,36 @@ WATCH = Subscription.model_validate(
 )
 
 
-def test_confirmation_limit_survives_cancellation_and_expires(tmp_path):
-    db = tmp_path / "alerts.db"
+def test_confirmation_limit_survives_cancellation_and_expires(alert_store):
     mail = Mock()
     for _ in range(5):
-        result = change_alert(db, "POST", "", WATCH, mail)
-        assert change_alert(db, "DELETE", result["token"], None)
+        result = alert_store.change_alert("POST", "", WATCH, mail)
+        assert alert_store.change_alert("DELETE", result["token"], None)
     with pytest.raises(ConfirmationLimit):
-        change_alert(db, "POST", "", WATCH.model_copy(update={"email": "TEST@example.cl"}), mail)
+        alert_store.change_alert(
+            "POST", "", WATCH.model_copy(update={"email": "TEST@example.cl"}), mail
+        )
     assert mail.send.call_count == 5
     other = WATCH.model_copy(update={"email": "other@example.cl"})
-    assert change_alert(db, "POST", "", other, mail)
+    assert alert_store.change_alert("POST", "", other, mail)
     with patch("suscine.subscriptions.datetime") as clock:
         clock.now.return_value = datetime.now(UTC) + timedelta(hours=1)
-        assert change_alert(db, "POST", "", WATCH, mail)
+        assert alert_store.change_alert("POST", "", WATCH, mail)
 
 
-def test_global_confirmation_limit_and_failed_sends(tmp_path):
-    db = tmp_path / "alerts.db"
+def test_global_confirmation_limit_and_failed_sends(alert_store):
     mail = Mock()
     mail.send.side_effect = OSError()
     with pytest.raises(OSError):
-        change_alert(db, "POST", "", WATCH, mail)
+        alert_store.change_alert("POST", "", WATCH, mail)
     mail.send.side_effect = None
     for index in range(30):
         watch = WATCH.model_copy(update={"email": f"person{index}@example.cl"})
-        assert change_alert(db, "POST", "", watch, mail)
+        assert alert_store.change_alert("POST", "", watch, mail)
     with pytest.raises(ConfirmationLimit):
-        change_alert(db, "POST", "", WATCH, mail)
+        alert_store.change_alert("POST", "", WATCH, mail)
     assert mail.send.call_count == 31
-    assert change_alert(db, "POST", "", WATCH, None)
+    assert alert_store.change_alert("POST", "", WATCH, None)
 
 
 @pytest.mark.parametrize(
@@ -97,19 +97,19 @@ def test_https_link_in_both_messages(tmp_path, monkeypatch):
             assert "127.0.0.1" not in body and "computador" not in body
 
 
-def test_confirmation_limit_http_response(tmp_path):
+@pytest.fixture
+def subscription_api(alert_store):
     from threading import Thread
 
     import httpx
 
     from suscine.server import local_server
 
-    database = tmp_path / "test.db"
     mail = Mock()
     catalog = [{"title": WATCH.title, "url": WATCH.url}]
     with (
         patch("suscine.server.read_feed", return_value=catalog),
-        local_server(database, 0, None, [], mail) as server,
+        local_server(alert_store, 0, None, [], mail) as server,
     ):
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -117,16 +117,44 @@ def test_confirmation_limit_http_response(tmp_path):
             with httpx.Client(
                 base_url=f"http://127.0.0.1:{server.server_port}", trust_env=False
             ) as client:
-                for i in range(6):
-                    response = client.post(
-                        "/subscriptions",
-                        json=WATCH.model_dump(by_alias=True) | {"cinemas": [f"Venue {i}"]},
-                    )
-                    if i < 5:
-                        assert response.status_code == 201
-                assert response.status_code == 429
-                assert response.headers["Retry-After"] == "3600"
-                assert mail.send.call_count == 5
+                yield client, mail
         finally:
             server.shutdown()
             thread.join()
+
+
+def test_confirmation_limit_http_response(subscription_api):
+    client, mail = subscription_api
+    for i in range(6):
+        response = client.post(
+            "/subscriptions",
+            json=WATCH.model_dump(by_alias=True) | {"cinemas": [f"Venue {i}"]},
+        )
+        if i < 5:
+            assert response.status_code == 201
+    assert response.status_code == 429
+    assert response.headers["Retry-After"] == "3600"
+    assert mail.send.call_count == 5
+
+
+def test_private_links_from_confirmation_email(subscription_api):
+    client, mail = subscription_api
+    path = "/subscriptions"
+    payload = WATCH.model_dump(by_alias=True)
+    created = client.post(path, json=payload)
+    assert created.status_code == 201
+    assert client.post(path, json=payload).status_code == 409
+    mail.send.assert_called_once()
+    body = mail.send.call_args.args[2]
+    manage, challenge = body.split("#alerta=")[1].split()[0].split("&confirmar=")
+    assert manage == created.json()["token"]
+    headers = {"X-Subscription-Token": manage}
+    confirm_headers = {"X-Subscription-Token": challenge}
+    assert client.get(path, headers=headers).json()["delivery"] == "pending"
+    assert client.post(path + "/confirm", headers=confirm_headers).json() == {"confirmed": True}
+    assert client.post(path + "/confirm", headers=confirm_headers).status_code == 404
+    edited = client.put(path, headers=headers, json=payload | {"language": "Español"})
+    assert edited.json()["watch"]["delivery"] == "active"
+    assert client.get(path, headers=headers).json()["language"] == "Español"
+    assert client.delete(path, headers=headers).json() == {"removed": True}
+    assert client.get(path, headers=headers).status_code == 404
