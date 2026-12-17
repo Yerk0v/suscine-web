@@ -92,10 +92,24 @@ flowchart TB
 
 ### Storage migration
 
-Keep SQLite for local use. Introduce a small repository interface around
-the operations already exercised by tests. Run the same contract tests
-against SQLite and the Firestore emulator before changing cloud storage.
-The browser talks only to the viewer API.
+The viewer, worker and collectors use the [repository contract](../src/suscine/repository.py).
+A local database path selects [LocalRepository](../src/suscine/local.py).
+It uses the same two SQLite stores, venue directory and worker state files.
+Existing installations need no migration. The browser talks only to the viewer API.
+
+The repository owns how data is saved. For example, a capture commits its
+schedule and new event IDs together. The notification service decides which
+events match, grouping them by movie before comparing preferences. Each
+alert is rechecked during delivery. The local adapter serializes senders
+and commits one receipt per screening after a successful email. A failed
+send leaves the alert eligible for retry. Preview mode opens read-only storage.
+
+Run `uv run pytest -q tests/test_repository.py` for the shared contract.
+The [tests](../tests/test_repository.py) exercise replay, cache revisions,
+worker state, private links, failure recovery and concurrent senders.
+Add the Firestore emulator as another fixture before changing the default.
+The local CLI process lock and SQLite cleanup command remain local concerns.
+A distributed worker still needs a durable lease and delivery claims.
 
 | Proposed documents | Responsibility |
 | --- | --- |
