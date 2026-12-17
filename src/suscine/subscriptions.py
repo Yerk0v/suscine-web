@@ -59,6 +59,16 @@ class Subscription(BaseModel):
         return self
 
 
+CONFIRMATION_LIFETIME = timedelta(hours=24)
+SEND_WINDOW = timedelta(hours=1)
+MAX_PER_RECIPIENT = 5
+MAX_TOTAL = 30
+
+
+def now_utc() -> datetime:
+    return datetime.now(UTC)
+
+
 class ConfirmationLimit(ValueError):
     """Too many confirmation emails in the last hour."""
 
@@ -68,14 +78,14 @@ def reserve_confirmation(db: sqlite3.Connection, email: str, now: datetime) -> N
     db.execute("""CREATE TABLE IF NOT EXISTS confirmation_sends (
         recipient TEXT NOT NULL, sent_at TEXT NOT NULL
     )""")
-    cutoff = (now - timedelta(hours=1)).isoformat()
+    cutoff = (now - SEND_WINDOW).isoformat()
     db.execute("DELETE FROM confirmation_sends WHERE sent_at <= ?", (cutoff,))
     recipient = digest(email.casefold())
     total, personal = db.execute(
         "SELECT count(*), count(*) FILTER (WHERE recipient=?) FROM confirmation_sends",
         (recipient,),
     ).fetchone()
-    if total >= 30 or personal >= 5:
+    if total >= MAX_TOTAL or personal >= MAX_PER_RECIPIENT:
         raise ConfirmationLimit()
     db.execute("INSERT INTO confirmation_sends VALUES (?, ?)", (recipient, now.isoformat()))
 
@@ -106,6 +116,28 @@ def initialize(db: sqlite3.Connection) -> None:
     )""")
 
 
+def send_confirmation(
+    mail: Mail, watch: Subscription, port: int, token: str, challenge: str, poster: str | None
+) -> None:
+    manage = link(port, token)
+    confirm = f"{manage}&confirmar={challenge}"
+    mail.send(
+        watch.email,
+        "Confirma tu alerta de Suscine",
+        f"Solicitaste una alerta para {watch.title}.\n\n"
+        f"Confirma tu correo dentro de 24 horas:\n{confirm}\n\n"
+        f"Para editar o cancelar tu alerta:\n{manage}\n\n"
+        "Si no la solicitaste, ignora este mensaje.",
+        html=email_html(
+            watch.title,
+            "Confirma tu correo dentro de 24 horas.",
+            manage,
+            confirm=confirm,
+            poster=poster,
+        ),
+    )
+
+
 def change_alert(
     path: Path,
     method: str,
@@ -132,7 +164,7 @@ def change_alert(
             pass
     with closing(sqlite3.connect(path)) as db, db:
         initialize(db)
-        now = datetime.now(UTC)
+        now = now_utc()
         if method == "CONFIRM":
             updated = db.execute(
                 """UPDATE confirmations SET confirmed=?, challenge=NULL
@@ -188,28 +220,12 @@ def change_alert(
         if method == "POST" and mail:
             reserve_confirmation(db, watch.email, now)
             challenge = secrets.token_urlsafe(32)
-            expires = (now + timedelta(hours=24)).isoformat()
+            expires = (now + CONFIRMATION_LIFETIME).isoformat()
             db.execute(
                 "INSERT INTO confirmations(id,challenge,expires) VALUES(?,?,?)",
                 (key, digest(challenge), expires),
             )
-            manage = link(port, token)
-            confirm = f"{manage}&confirmar={challenge}"
-            mail.send(
-                watch.email,
-                "Confirma tu alerta de Suscine",
-                f"Solicitaste una alerta para {watch.title}.\n\n"
-                f"Confirma tu correo dentro de 24 horas:\n{confirm}\n\n"
-                f"Para editar o cancelar tu alerta:\n{manage}\n\n"
-                "Si no la solicitaste, ignora este mensaje.",
-                html=email_html(
-                    watch.title,
-                    "Confirma tu correo dentro de 24 horas.",
-                    manage,
-                    confirm=confirm,
-                    poster=poster,
-                ),
-            )
+            send_confirmation(mail, watch, port, token, challenge, poster)
             result.update(delivery="pending", id=key)
         elif method == "PUT" and expires:
             result.update(delivery="active" if confirmed else "pending", id=key)

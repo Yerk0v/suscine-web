@@ -4,7 +4,7 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from threading import Barrier
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 import pytest
@@ -15,7 +15,7 @@ from suscine.local import LocalRepository
 from suscine.notify import notify
 from suscine.repository import Repository
 from suscine.server import PublicCatalog
-from suscine.subscriptions import Subscription
+from suscine.subscriptions import DuplicateAlert, Subscription
 from suscine.worker import Lookup, plan
 
 URL = "https://www.cinemark.cl/pelicula/test"
@@ -226,3 +226,98 @@ def test_reject_non_emulator_target(monkeypatch, host):
     monkeypatch.setenv("FIRESTORE_EMULATOR_HOST", host)
     with pytest.raises(ValueError, match="local Firestore"):
         emulator_client()
+
+
+def test_manage_confirmed_subscription(alert_store):
+    change = alert_store.change_alert
+    token = confirm(alert_store)
+    active = change("GET", token, None)
+    assert active["delivery"] == "active"
+    assert active["id"] != token
+    assert change("GET", active["id"], None) is None
+    for field, value in [("email", "other@example.cl"), ("url", URL + "-other")]:
+        with pytest.raises(ValueError, match="separate alert"):
+            change("PUT", token, WATCH.model_copy(update={field: value}))
+    edited = WATCH.model_copy(update={"cinemas": ["North"]})
+    result = change("PUT", token, edited)
+    assert result["token"] == token
+    assert result["watch"] == change("GET", token, None)
+    assert alert_store.confirmed_alerts() == [edited]
+    other = change("POST", "", WATCH)
+    assert "delivery" not in other["watch"]
+    with pytest.raises(DuplicateAlert):
+        change("PUT", other["token"], edited)
+    assert change("DELETE", token, None) == {"removed": True}
+    assert change("GET", token, None) is None
+    assert alert_store.confirmed_alerts() == []
+    assert change("PUT", other["token"], edited)
+
+
+def test_confirmation_expiry_and_cancellation(alert_store):
+    change = alert_store.change_alert
+    mail = Mock()
+    result = change("POST", "", WATCH, mail)
+    token = result["token"]
+    challenge = mail.send.call_args.args[2].split("&confirmar=")[1].split()[0]
+    assert result["watch"]["delivery"] == "pending"
+    assert challenge not in str(result)
+    assert change("GET", challenge, None) is None
+    assert change("CONFIRM", token, None) is None
+    with patch("suscine.subscriptions.datetime") as clock:
+        clock.now.return_value = datetime.now(UTC) + timedelta(hours=24)
+        assert change("CONFIRM", challenge, None) is None
+    assert change("DELETE", token, None)
+    assert change("CONFIRM", challenge, None) is None
+    assert alert_store.confirmed_alerts() == []
+
+
+def test_concurrent_duplicate_subscription_sends_once(alert_store):
+    mail = Mock()
+    start = Barrier(2)
+
+    def create(_):
+        start.wait(timeout=10)
+        try:
+            return bool(alert_store.change_alert("POST", "", WATCH, mail))
+        except DuplicateAlert:
+            return False
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert sorted(pool.map(create, range(2))) == [False, True]
+    mail.send.assert_called_once()
+
+
+def test_failed_confirmation_can_retry(alert_store):
+    mail = Mock()
+    mail.send.side_effect = OSError("Simulated failure")
+    with pytest.raises(OSError):
+        alert_store.change_alert("POST", "", WATCH, mail)
+    challenge = mail.send.call_args.args[2].split("&confirmar=")[1].split()[0]
+    assert alert_store.change_alert("CONFIRM", challenge, None) is None
+    confirm(alert_store)
+    assert alert_store.confirmed_alerts() == [WATCH]
+
+
+@pytest.mark.skipif(not EMULATOR, reason="Firestore recovers expired signups on demand")
+def test_expired_firestore_signup_can_be_replaced():
+    from suscine.firestore import emulator_client
+    from suscine.firestore_subscriptions import FirestoreSubscriptions
+
+    client = emulator_client()
+    try:
+        store = FirestoreSubscriptions(client, uuid4().hex)
+        mail = Mock()
+        original = store.change_alert("POST", "", WATCH, mail)
+        challenge = mail.send.call_args.args[2].split("&confirmar=")[1].split()[0]
+        with patch("suscine.subscriptions.datetime") as clock:
+            clock.now.return_value = datetime.now(UTC) + timedelta(hours=25)
+            replacement = confirm(store)
+            assert replacement != original["token"]
+            assert store.change_alert("GET", original["token"], None) is None
+            assert store.change_alert("CONFIRM", challenge, None) is None
+            clock.now.return_value += timedelta(days=2)
+            with pytest.raises(DuplicateAlert):
+                store.change_alert("POST", "", WATCH, mail)
+        assert store.confirmed_alerts() == [WATCH]
+    finally:
+        client.close()

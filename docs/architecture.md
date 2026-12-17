@@ -125,8 +125,26 @@ and event portion of the contract. A transaction reads the affected schedules
 and checks existing event IDs before writing schedules, new events and the
 catalog revision together. The tests compare both backends on stale and
 concurrent captures, replay, invalid times, poster retention and repeated
-Cinépolis showtimes. Subscription, delivery and worker state tests still
-use SQLite. The emulator does not measure production latency or read costs.
+Cinépolis showtimes.
+
+[FirestoreSubscriptions](../src/suscine/firestore_subscriptions.py) stores the
+address and preferences under a digest of the management token. A separate
+digest of the address and preferences prevents concurrent duplicate signups.
+A single-use challenge expires after 24 hours. Confirmation consumes the
+challenge and activates the alert in one transaction. Cancelling an alert
+revokes its management link and any pending challenge.
+
+Confirmation emails use a shared hourly limit of five per recipient and 30
+overall. Firestore reserves a slot before sending. Sending happens outside
+the transaction so retries cannot resend mail. A reported send failure
+triggers a second transaction to remove the pending alert and release its
+slot. After a crash, a new signup with identical preferences can replace
+the pending alert once its challenge expires. Replacement revokes both old
+links. Active alerts and unexpired challenges keep duplicate protection.
+
+The tests use simulated mail and a fictional catalog for the HTTP routes.
+Showtime delivery links, receipts and worker state still use SQLite. The
+emulator does not measure production latency or read costs.
 
 #### Proposed cloud schema
 
