@@ -19,10 +19,12 @@ class Deliveries(Protocol):
         ...
 
     def alert(self, key: str) -> AbstractContextManager[Subscription | None]:
-        """Recheck the alert, serializing senders until the context exits."""
+        """Recheck the alert and release failed claims on exit."""
         ...
 
-    def delivered(self, event_id: str, recipient: str) -> bool: ...
+    def claim(self, recipient: str, events: list[str]) -> set[str]:
+        """Reserve eligible event IDs for this alert. Preview only checks availability."""
+        ...
 
     def record(self, key: str, recipient: str, events: list[str], management: str) -> None:
         """Record one private link and a receipt per event. Inputs are IDs and digests."""

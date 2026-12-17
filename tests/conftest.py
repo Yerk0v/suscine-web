@@ -13,13 +13,19 @@ from suscine.local import LocalRepository
 )
 def alert_store(request, tmp_path):
     if request.param == "sqlite":
-        yield LocalRepository(tmp_path / "alerts.db")
-        return
+        return LocalRepository(tmp_path / "alerts.db")
+    return request.getfixturevalue("firestore_store")
+
+
+@pytest.fixture
+def firestore_store():
+    if os.getenv("SUSCINE_TEST_FIRESTORE") != "1":
+        pytest.skip("Requires the local Firestore emulator")
     from suscine.firestore import emulator_client
-    from suscine.firestore_subscriptions import FirestoreSubscriptions
+    from suscine.firestore_delivery import FirestoreStore
 
     client = emulator_client()
     try:
-        yield FirestoreSubscriptions(client, uuid4().hex)
+        yield FirestoreStore(client, uuid4().hex)
     finally:
         client.close()

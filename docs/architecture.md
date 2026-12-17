@@ -109,7 +109,7 @@ The [tests](../tests/test_repository.py) exercise replay, cache revisions,
 worker state, private links, failure recovery and concurrent senders.
 SQLite remains the default for every CLI command.
 The local CLI process lock and SQLite cleanup command remain local concerns.
-A distributed worker still needs a durable lease and delivery claims.
+A distributed worker still needs a durable lease for collection.
 
 #### Local Firestore tests
 
@@ -143,8 +143,30 @@ the pending alert once its challenge expires. Replacement revokes both old
 links. Active alerts and unexpired challenges keep duplicate protection.
 
 The tests use simulated mail and a fictional catalog for the HTTP routes.
-Showtime delivery links, receipts and worker state still use SQLite. The
-emulator does not measure production latency or read costs.
+Worker state still uses local files. The emulator does not measure production
+latency or read costs.
+
+#### Firestore delivery and recovery
+
+[FirestoreStore](../src/suscine/firestore_delivery.py) combines both stores
+for emulator tests. Before a grouped message goes out, one transaction checks
+the subscription and catalog revisions and reserves each available screening
+for the recipient. Overlapping subscriptions share the same receipt key.
+An edit, cancellation or catalog change before the claim defers the match
+until the next pass. Preview reads availability without reserving anything.
+
+SMTP runs outside the transaction. On success, the sender replaces its claims
+with receipts and saves a digest of the private link in one transaction.
+The link resolves through the original subscription, so cancellation disables
+all its links. A reported send failure releases only that sender's claims.
+If a process stops, another sender can reclaim the work after five minutes.
+The previous owner cannot overwrite the replacement's receipts.
+
+SMTP and Firestore cannot commit together. A crash after SMTP acceptance
+but before recording receipts can leave a broken link and cause a duplicate
+on retry. A send that outlasts its claim can also race a retry. This is a
+local test implementation. Measure send duration and review recovery and
+retention before enabling real email with Firestore.
 
 #### Proposed cloud schema
 

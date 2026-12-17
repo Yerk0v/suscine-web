@@ -44,7 +44,7 @@ def notify(
     *,
     verified: set[tuple[str, str, str]] | None = None,
 ) -> int:
-    """Count emails by default. Serialize delivery claims across local runs."""
+    """Count emails by default. Reserve matching screenings before sending."""
     store = repository_for(database)
     if not store.has_schedules():
         return 0
@@ -73,10 +73,14 @@ def notify(
                     if confirmed > observed or not matches(watch, event):
                         continue
                     pair = (event["event_id"], recipient)
-                    if pair in seen or ledger.delivered(*pair):
+                    if pair in seen:
                         continue
                     seen.add(pair)
                     pending.append(event)
+                if not pending:
+                    continue
+                claimed = ledger.claim(recipient, [event["event_id"] for event in pending])
+                pending = [event for event in pending if event["event_id"] in claimed]
                 if not pending:
                     continue
                 if mail:
