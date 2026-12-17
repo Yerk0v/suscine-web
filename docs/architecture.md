@@ -168,7 +168,8 @@ workflow for plans and approved changes. Only CI exists today.
    1,000 recipients, 10,000 alerts, 100,000 screenings and 50 concurrent
    viewers. Replay 10,000 duplicate events. Record wall time, peak memory,
    database growth, p95 request latency and duplicate delivery count.
-   Simulate inboxes and providers. These are test targets, not results.
+   Simulate inboxes and providers. See the [local benchmark](benchmarks.md)
+   for commands, measurements and limitations.
 2. **Emulator.** Repeat the storage contracts and exercise simultaneous
    claims, canceled alerts, replays, stale observations and lease expiry.
 3. **Cloud trial.** Review [provider restrictions](../LEGAL.md) first.
