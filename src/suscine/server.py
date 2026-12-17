@@ -3,6 +3,8 @@
 import hashlib
 import json
 import sqlite3
+import sys
+from contextlib import closing
 from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -31,7 +33,34 @@ def render_page(payload: str = "null", email: bool = False) -> str:
     return html.replace("/*CAPTURES*/", payload)
 
 
+def storage_ready(database: Path, exports: list[Path]) -> bool:
+    """Probe existing stores without initializing them or contacting providers."""
+    try:
+        if exports:
+            read_feed(database, exports)
+        elif database.exists():
+            with closing(
+                sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True, timeout=1)
+            ) as db:
+                db.execute("SELECT cinema, day, url, observed, movie FROM schedules LIMIT 1")
+        elif not database.parent.is_dir():
+            return False
+        path = database.with_suffix(".subscriptions.db")
+        if path.exists():
+            with closing(
+                sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1)
+            ) as db:
+                db.execute("SELECT id, email, preferences FROM subscriptions LIMIT 1")
+    except (sqlite3.Error, ValueError, OSError):
+        return False
+    return True
+
+
 class ScheduleHandler(BaseHTTPRequestHandler):
+    timeout = 15
+    server_version = "Suscine"
+    sys_version = ""
+
     feed_summary: str | None = None
 
     def __init__(
@@ -49,13 +78,27 @@ class ScheduleHandler(BaseHTTPRequestHandler):
         self.database = database
         super().__init__(*args, **kwargs)
 
+    def log_error(self, format, *args):
+        # BaseHTTPRequestHandler includes raw request lines in parsing errors.
+        self.log_message("request_error")
+
+    def log_message(self, format, *args):
+        print(format % args, file=sys.stderr, flush=True)
+
     def log_request(self, code="-", size="-") -> None:
         if self.feed_summary:
             outcome = "ok" if code in (200, 304) else "failed"
             self.log_message("schedule_refresh=%s http=%s %s", outcome, code, self.feed_summary)
             self.feed_summary = None
         else:
-            super().log_request(code, size)
+            method = self.command if self.command in {"GET", "POST", "PUT", "DELETE"} else "other"
+            self.log_message("method=%s http=%s", method, code)
+
+    def end_headers(self):
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        super().end_headers()
 
     def respond(self, status: int, body: str, content_type: str, etag: str | None = None) -> None:
         data = body.encode("utf-8")
@@ -151,7 +194,14 @@ class ScheduleHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         path = urlsplit(self.path).path
-        if self.path == "/subscriptions":
+        if path == "/healthz":
+            self.respond(200, '{"status":"ok"}', "application/json")
+        elif path == "/readyz":
+            if storage_ready(self.database, self.exports):
+                self.respond(200, '{"status":"ready"}', "application/json")
+            else:
+                self.respond(503, '{"status":"unavailable"}', "application/json")
+        elif self.path == "/subscriptions":
             self.subscription()
         elif path == "/cines.json":
             self.respond(200, json.dumps(saved_venues(self.database.parent)), "application/json")
@@ -224,7 +274,7 @@ def serve(
     bind: str = "127.0.0.1",
 ) -> None:
     with local_server(database, port, password, exports, mail, bind=bind) as server:
-        print(f"Suscine at http://127.0.0.1:{server.server_port}/ (Ctrl+C to stop)", flush=True)
+        print(f"Suscine listening on {bind}:{server.server_port} (Ctrl+C to stop)", flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:

@@ -112,6 +112,7 @@ virtual Linux display and can share the local viewer’s SQLite files.
 ## Learn more
 
 - [Command reference](docs/reference.md) covers SQLite, the local API, offline previews and tests.
+- [Operations](docs/operations.md) covers health checks and the deployment checklist.
 - [Project notes](IDEA.md) explain how Suscine detects new showtimes.
 - [Legal context](LEGAL.md) covers this educational project's use of cinema data.
 - [Contributor workflow](AGENTS.md) covers branches, Conventional Commits and pull requests.

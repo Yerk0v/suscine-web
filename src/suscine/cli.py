@@ -212,7 +212,7 @@ def main() -> int:
 
         parser = argparse.ArgumentParser(prog="suscine serve", description="Local schedule viewer")
         parser.add_argument("--db", type=Path, default=DEFAULT_DB)
-        parser.add_argument("--port", type=int, default=8000)
+        parser.add_argument("--port", type=int, default=os.getenv("PORT", "8000"))
         parser.add_argument("--bind", choices=["127.0.0.1", "0.0.0.0"], default="127.0.0.1")
         parser.add_argument("--email", action="store_true", help="Send Gmail confirmations")
         parser.add_argument(
