@@ -1,1 +1,1 @@
-"""Cinemark Chile JSON export."""
+"""Local cinema showtime alerts for Chile."""
