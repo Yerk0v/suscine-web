@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main, develop, "release/**"]
+  push:
+    branches: [main, develop]
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.9.18"
+          enable-cache: false
+      - name: Install locked dependencies
+        run: uv sync --locked
+      - name: Check release tag against the package version
+        if: github.ref_type == 'tag'
+        run: |
+          version=$(uv run --locked python -c 'from importlib.metadata import version; print(version("suscine"))')
+          test "$GITHUB_REF_NAME" = "v$version"
+      - name: Check Python style
+        run: |
+          uv run --locked ruff check .
+          uv run --locked ruff format --check .
+      - name: Test application
+        run: uv run --locked pytest -q
+      - name: Test browser flows with local fixtures
+        run: |
+          google-chrome --version
+          uv run --locked pytest -q tests/*chrome.py
+      - name: Build and test the production image without external runtime access
+        run: |
+          docker compose -f compose.yaml config --quiet
+          docker compose -f compose.yaml -f compose.email.yaml config --quiet
+          docker build -t suscine:ci .
+          docker run --rm --init --network none suscine:ci worker --plan
+          docker run --rm --init --network none -i --entrypoint python suscine:ci - < tests/container_smoke.py
