@@ -1,0 +1,180 @@
+# How Suscine works
+
+Suscine watches public showtimes for a small group of people in Chile.
+A new listing can trigger an email. It does not prove that seats are
+available. Suscine never reserves or buys tickets.
+
+## Local MVP · 0.1.0
+
+The viewer and worker run independently on the same computer. The viewer
+reads the last confirmed schedules, so opening a movie does not start a
+collection job. The browser can load poster images from the cinema sites.
+
+```mermaid
+flowchart LR
+    Browser[Browser] -->|Catalog and alert preferences| Web[Python HTTP server]
+    Web -->|Read| Shows[(SQLite schedules and events)]
+    Web -->|Create, confirm, edit, cancel| Alerts[(SQLite subscriptions and deliveries)]
+    Web -->|Confirmation| Mail[Gmail SMTP]
+    Worker[Local worker] -->|Read and record deliveries| Alerts
+    Worker -->|Verify and compare| Shows
+    Worker -->|Grouped notifications| Mail
+    Worker -->|Playwright| Sites[Cinemark and Cinépolis]
+    Worker --> State[Local worker state]
+```
+
+### Follow one alert through the code
+
+1. The [viewer](../src/suscine/viewer.js) posts preferences to
+   [the server](../src/suscine/server.py). No account is required. With email
+   enabled, [subscriptions](../src/suscine/subscriptions.py) sends a
+   single-use confirmation valid for 24 hours. The private management link
+   can edit or cancel one alert. Keep it out of logs and screenshots.
+2. The [worker](../src/suscine/worker.py) combines confirmed alerts into
+   distinct checks. Cinépolis lists several movies on one cinema page.
+   Cinemark uses one page per cinema and movie. Both reuse pages across
+   dates and verify each date separately in Santiago time.
+3. [Storage](../src/suscine/storage.py) saves a baseline for each movie,
+   cinema and day. If a later verified check adds 21:30, the schedule
+   and new event are committed together. An unlisted date or failed
+   check leaves the last good observation intact.
+4. [Delivery](../src/suscine/notify.py) filters future showtimes against
+   confirmed preferences and groups additions into one email per alert
+   per run. Overlapping alerts share a receipt keyed by recipient digest
+   and event ID. SMTP acceptance followed by a crash before the receipt
+   commits can still cause a duplicate.
+5. [Traffic limits](../src/suscine/limits.py) apply separately to each
+   chain. A rate limit delays the next attempt. Access denial suspends
+   the chain until explicit resume. See [worker operations](reference.md#traffic-limits).
+
+Keep both databases and the worker state together across restarts.
+[Maintenance](reference.md#database-maintenance) preserves the venue names
+used by **Todos** and links that still manage active alerts.
+
+## Proposed Google Cloud architecture
+
+This is a design for a later deployment. The repository currently runs
+locally. Start with one project, one region, one image and two entry points.
+
+```mermaid
+flowchart TB
+    User[Browser] -->|HTTPS| Web[Cloud Run service]
+    Scheduler[Cloud Scheduler] -->|Authenticated invocation| Job[Cloud Run Job]
+    Job -->|One collection cycle| Sites[Cinemark and Cinépolis]
+    Web --> DB[(Firestore Native mode)]
+    Job --> DB
+    Secrets[Secret Manager] --> Web
+    Secrets --> Job
+    Web -->|Confirmations| SMTP[Gmail SMTP]
+    Job -->|Showtime digests| SMTP
+    Web --> Logs[Cloud Logging and Monitoring]
+    Job --> Logs
+    Registry[Artifact Registry] -->|Image digest| Web
+    Registry -->|Same digest| Job
+```
+
+- **Viewer** serves the UI and API. Start with zero minimum instances and
+  a maximum of two. Use the same trusted HTTPS origin for both senders.
+  Replace the local HTTP serving setup before public exposure. Resolve
+  process-local JWT signing before enabling the optional API across replicas.
+- **Worker** runs one cycle with `worker --once`. Start with delivery
+  disabled, one task, parallelism one and no automatic job retries.
+  A Firestore lease with expiry must also prevent separate job executions
+  from overlapping. Preserve chain suspensions across deployments.
+- **Scheduling** stays disabled through the first manual runs. Start
+  hourly only after measuring cost, volume and failure behavior. Keep
+  collection, matching and delivery together until independent retries
+  or scaling justify introducing Pub/Sub.
+- **Observability** tracks last successful checks by chain, deferred
+  lookups, request counts, job duration, delivery failures and stale data.
+  Alert on missed cycles and suspensions. Keep email addresses, tokens,
+  page contents and private URLs out of logs.
+
+### Storage migration
+
+Keep SQLite for local use. Introduce a small repository interface around
+the operations already exercised by tests. Run the same contract tests
+against SQLite and the Firestore emulator before changing cloud storage.
+The browser talks only to the viewer API.
+
+| Proposed documents | Responsibility |
+| --- | --- |
+| `cinemas`, `movies` | Stable provider IDs, display names and validated poster URLs |
+| `schedules` | Latest confirmed movie, cinema and local day with screening details |
+| `subscriptions`, `confirmations` | Contact details, preferences, token digests and expiry |
+| `events` | Deterministic IDs for screening additions without contact details |
+| `deliveries` | Recipient digest and event ID, claim expiry, status and management reference |
+| `worker_state` | Execution lease, per-chain budget progress, retry deadlines and suspension |
+| `catalog` | Revision for conditional refresh and cache invalidation |
+
+Update the schedule, new events and catalog revision transactionally.
+Claim delivery work before sending. Keep SMTP outside any transaction
+that can retry. Expire abandoned claims and recheck cancellation and
+showtime eligibility before sending. Test the recovery window explicitly.
+
+**Read costs matter even with five users.** A full scan of 165 documents
+every 15 seconds for five open tabs would cost 198,000 document reads per
+hour. Today's ETag saves response bytes after the feed is built. Check a
+small revision first and cache the rendered catalog per instance so an
+unchanged refresh can skip the scan. Measure reads in addition to latency.
+
+Before cutover, stop local writers and back up the two stores and worker
+state. Rehearse a migration with synthetic records, including private links,
+delivery receipts and suspensions. Compare counts and pending deliveries
+before enabling a single sender. Keep the rollback plan in
+[operations](operations.md) close at hand.
+
+## Identity and deployment plan
+
+```mermaid
+flowchart LR
+    Owner[Project owner] -->|Initial setup| TF[Terraform]
+    TF --> State[(Private GCS state bucket)]
+    TF --> IAM[Workload Identity Federation and IAM]
+    Actions[Approved GitHub Actions release] -->|OIDC| IAM
+    IAM -->|Short-lived credentials| Deploy[Deployment account]
+    Deploy --> Registry[Artifact Registry]
+    Deploy --> Run[Cloud Run service and job]
+```
+
+Use two Terraform roots. Bootstrap the state bucket, federation provider
+and initial IAM in `infra/bootstrap`. Migrate bootstrap state to the private,
+versioned bucket with [state locking](https://developer.hashicorp.com/terraform/language/backend/gcs).
+Manage application resources in `infra/production` under a separate state
+prefix. Keep privileged Terraform changes owner-reviewed. Terraform should
+manage secret containers. Add secret values outside Git and Terraform state.
+
+| Proposed identity | Access boundary |
+| --- | --- |
+| `suscine-deployer` | Push images to one repository, update the service and job and act as their runtime accounts |
+| `suscine-web` | Read the catalog, manage alerts and access required confirmation secrets |
+| `suscine-worker` | Collect, store, match and deliver using required worker secrets |
+| `suscine-scheduler` | Invoke only the designated job |
+
+Use [Workload Identity Federation](https://docs.cloud.google.com/iam/docs/workload-identity-federation-with-deployment-pipelines)
+with GitHub OIDC and short-lived service account credentials. Restrict trust
+to the numeric repository and owner IDs, reviewed release refs and the
+production environment. Keep identity-token permissions out of PR checks.
+Make the release workflow verify the tag belongs to reviewed `main` history,
+build once, publish by digest and wait for owner approval before rollout.
+Record previous digests for rollback. Use a separate trusted Terraform
+workflow for plans and approved changes. Only CI exists today.
+
+## How to validate the migration
+
+1. **Local fixtures.** Increase synthetic load toward 60 venues, 100 movies,
+   1,000 recipients, 10,000 alerts, 100,000 screenings and 50 concurrent
+   viewers. Replay 10,000 duplicate events. Record wall time, peak memory,
+   database growth, p95 request latency and duplicate delivery count.
+   Simulate inboxes and providers. These are test targets, not results.
+2. **Emulator.** Repeat the storage contracts and exercise simultaneous
+   claims, canceled alerts, replays, stale observations and lease expiry.
+3. **Cloud trial.** Review [provider restrictions](../LEGAL.md) first.
+   Start manually with one cinema, movie and day. Then try additional dates,
+   two venues per chain and five synthetic recipients. Stop on access
+   restrictions. Review a controlled 24-hour run before expanding.
+4. **Cost review.** Compare Santiago and US Central for service availability,
+   latency and cost before selecting the database location. Start with a
+   proposed US$10 monthly budget and alerts at 25%, 50%, 75%, 90% and 100%.
+   Alerts alone do not cap spend. Bound job time, request volume, instance
+   counts and image retention separately.

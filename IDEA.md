@@ -50,21 +50,12 @@ Cloud Run Job would need durable state outside the container.
 
 ## User watches and delivery
 
-Cloud Scheduler can trigger one Cloud Run Job. Firestore can hold one document
-per watch, one per monitored movie/cinema/day, and one per pending delivery.
-Keep user contact details separate from events.
+One email address can own several alerts without a user account.
+Each alert has its own private management link. Delivery receipts use
+the recipient digest and event ID to deduplicate overlapping preferences.
 
-- `user_id` identifies a person. One person can have many watches.
-- `subscription_id` identifies one watch. Generate it once on the server so
-  a user can edit or cancel a watch without changing their other preferences.
-- `event_id` identifies a screening addition across retries.
-- Use `user_id + event_id` for one notification per person even when watches
-  overlap. Retain matching watch IDs for diagnostics.
-
-A Pub/Sub subscription belongs to a downstream consumer. If delivery moves
-to a separate worker, one consumer subscription can serve all users. Check
-delivery IDs on retries and use the same idempotency key with a sender that
-supports it. Pub/Sub message IDs alone cannot deduplicate a republished event.
+See the [architecture guide](docs/architecture.md) for the proposed
+Firestore collections, worker lease, service accounts and cloud rollout.
 
 ## Frontend demo and remaining work
 
