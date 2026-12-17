@@ -1,7 +1,7 @@
 [project]
 name = "suscine"
-version = "0.1.0"
-description = "Read Cinemark Chile public pages and export JSON"
+version = "0.2.0"
+description = "Track Cinemark and Cinépolis showtimes in Chile and send email alerts"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "email-validator>=2.2,<3",
