@@ -224,3 +224,55 @@ def test_schedule_keeps_dates_cinemas_and_formats_separate():
         "23-12-2026 · Sur\nSubtitulada · 3D\n13:00 · 20:00\n\n"
         "24-12-2026 · Norte\nEspañol\n12:00"
     )
+
+
+def test_cleanup_preserves_active_links_and_venue_coverage(tmp_path):
+    from suscine.maintenance import cleanup
+    from suscine.storage import monitored_venues, read_schedules
+
+    database = tmp_path / "test.db"
+    path = database.with_suffix(".subscriptions.db")
+    mail = Mock()
+    alert = change_alert(path, "POST", "", WATCH, mail)
+    challenge = mail.send.call_args.args[2].split("&confirmar=")[1].split()[0]
+    assert change_alert(path, "CONFIRM", challenge, None)
+    capture(database)
+    capture(database, "13:00", "14:00")
+    assert notify(database, 8080, mail) == 1
+    alias = mail.send.call_args.args[2].split("#alerta=")[1].strip()
+    now = datetime.now(UTC) + timedelta(days=35)
+    preview = cleanup(database, now)
+    assert preview["deliveries"] == 1 and preview["events"] == 2
+    assert preview["schedules"] == 1 and preview["subscriptions"] == 0
+    assert len(read_schedules(database)) == 1
+    assert cleanup(database, now, apply=True) == preview | {"mode": "apply"}
+    assert read_schedules(database) == []
+    assert monitored_venues(database)["cinepolis"] == {"La Reina"}
+    assert change_alert(path, "GET", alias, None)["email"] == WATCH.email
+    assert cleanup(database, now)["deliveries"] == 0
+    assert change_alert(path, "DELETE", alert["token"], None)
+    assert cleanup(database, now, apply=True)["deliveries"] == 1
+    assert cleanup(database, now)["deliveries"] == 0
+
+
+def test_cleanup_expired_confirmation_and_santiago_cutoff(tmp_path):
+    from suscine.maintenance import cleanup
+
+    database = tmp_path / "test.db"
+    path = database.with_suffix(".subscriptions.db")
+    now = datetime.now(UTC) + timedelta(days=3)
+    mail = Mock()
+    pending = change_alert(path, "POST", "", WATCH, mail)
+    day = (now.date() - timedelta(days=31)).isoformat()
+    dated = WATCH.model_copy(update={"mode": "one", "start": day, "to": day})
+    token = change_alert(path, "POST", "", dated, mail)["token"]
+    challenge = mail.send.call_args.args[2].split("&confirmar=")[1].split()[0]
+    assert change_alert(path, "CONFIRM", challenge, None)
+    # 01:00 UTC is still the previous day in Santiago.
+    early = now.replace(hour=1)
+    assert cleanup(database, early, apply=True)["subscriptions"] == 1
+    assert change_alert(path, "GET", pending["token"], None) is None
+    assert change_alert(path, "GET", token, None)
+    assert cleanup(database, now.replace(hour=12), apply=True)["subscriptions"] == 1
+    assert not change_alert(path, "GET", token, None)
+    assert not database.exists()

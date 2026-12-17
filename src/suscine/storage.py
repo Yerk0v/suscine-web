@@ -130,3 +130,18 @@ def read_schedules(database: Path) -> list[dict]:
                 record["poster_url"] = posters.get(url)
             records.append(record)
         return records
+
+
+def monitored_venues(database: Path) -> dict[str, set[str]]:
+    """Keep all-cinema watches working after old showtimes are pruned."""
+    venues = {"cinemark": set(), "cinepolis": set()}
+    with closing(sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        for key, name in db.execute(
+            "SELECT DISTINCT cinema, coalesce(json_extract(movie, '$.cinema'), cinema) "
+            "FROM schedules"
+        ):
+            venues["cinepolis" if key.startswith("cinepolis:") else "cinemark"].add(name)
+        if db.execute("SELECT 1 FROM sqlite_master WHERE name='past_venues'").fetchone():
+            for chain, name in db.execute("SELECT chain, name FROM past_venues"):
+                venues[chain].add(name)
+    return venues
