@@ -2,19 +2,18 @@
 
 import hashlib
 import json
-import sqlite3
 import sys
-from contextlib import closing
 from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Lock
 from urllib.parse import quote, urlsplit
 
 from suscine.auth import LIFETIME, Auth
 from suscine.feed import read_feed
 from suscine.mail import Mail
-from suscine.subscriptions import ConfirmationLimit, DuplicateAlert, Subscription, change_alert
-from suscine.venues import saved_venues
+from suscine.repository import Repository, repository_for
+from suscine.subscriptions import ConfirmationLimit, DuplicateAlert, Subscription
 
 TEMPLATE = Path(__file__).with_name("template.html")
 
@@ -33,27 +32,72 @@ def render_page(payload: str = "null", email: bool = False) -> str:
     return html.replace("/*CAPTURES*/", payload)
 
 
-def storage_ready(database: Path, exports: list[Path]) -> bool:
-    """Probe existing stores without initializing them or contacting providers."""
+def storage_ready(store: Repository, exports: list[Path]) -> bool:
     try:
+        store.check_ready()
         if exports:
-            read_feed(database, exports)
-        elif database.exists():
-            with closing(
-                sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True, timeout=1)
-            ) as db:
-                db.execute("SELECT cinema, day, url, observed, movie FROM schedules LIMIT 1")
-        elif not database.parent.is_dir():
-            return False
-        path = database.with_suffix(".subscriptions.db")
-        if path.exists():
-            with closing(
-                sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1)
-            ) as db:
-                db.execute("SELECT id, email, preferences FROM subscriptions LIMIT 1")
-    except (sqlite3.Error, ValueError, OSError):
+            read_feed(store, exports)
+    except (ValueError, OSError):
         return False
     return True
+
+
+def encode_feed(records: list[dict]) -> tuple[str, str, str]:
+    count = sum(len(record["times"] or []) for record in records)
+    latest = max((record["observed_at"] for record in records), default="none")
+    summary = f"schedules={len(records)} showtimes={count} latest={latest}"
+    body = json.dumps(records, ensure_ascii=False, separators=(",", ":"))
+    etag = '"' + hashlib.sha256(body.encode()).hexdigest() + '"'
+    return body, etag, summary
+
+
+class PublicCatalog:
+    """Share one rendered public response across viewer requests in this process."""
+
+    def __init__(self, database: Path | Repository, exports: list[Path]):
+        self.store = repository_for(database)
+        self.exports = exports
+        self.lock = Lock()
+        self.revision = None
+        self.response = None
+
+    def signature(self):
+        revision = self.store.catalog_revision()
+        if revision is None:
+            return None
+        exports = []
+        for path in self.exports:
+            info = path.stat()
+            exports.append(
+                (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+            )
+        return revision, exports
+
+    def get(self) -> tuple[str, str, str]:
+        with self.lock:
+            before = self.signature()
+            if before is not None and before == self.revision and self.response is not None:
+                return self.response
+
+            self.revision = self.response = None
+            records = []
+            if self.store.has_schedules() or self.exports:
+                records = read_feed(self.store, self.exports)
+            # Keep any future private API fields out of the public response.
+            fields = (
+                "chain",
+                "cinema",
+                "date",
+                "observed_at",
+                "title",
+                "url",
+                "poster_url",
+                "times",
+            )
+            response = encode_feed([{key: row[key] for key in fields} for row in records])
+            if before is not None and before == self.signature():
+                self.revision, self.response = before, response
+            return response
 
 
 class ScheduleHandler(BaseHTTPRequestHandler):
@@ -66,16 +110,18 @@ class ScheduleHandler(BaseHTTPRequestHandler):
     def __init__(
         self,
         *args,
-        database: Path,
+        database: Path | Repository,
         auth: Auth | None,
         exports: list[Path],
         mail: Mail | None = None,
+        catalog: PublicCatalog | None = None,
         **kwargs,
     ):
+        self.catalog = catalog or PublicCatalog(database, exports)
         self.auth = auth
         self.mail = mail
         self.exports = exports
-        self.database = database
+        self.store = repository_for(database)
         super().__init__(*args, **kwargs)
 
     def log_error(self, format, *args):
@@ -101,12 +147,12 @@ class ScheduleHandler(BaseHTTPRequestHandler):
         super().end_headers()
 
     def respond(self, status: int, body: str, content_type: str, etag: str | None = None) -> None:
-        data = body.encode("utf-8")
         if etag and self.headers.get("If-None-Match") == etag:
             self.send_response(304)
             self.send_header("ETag", etag)
             self.end_headers()
             return
+        data = body.encode("utf-8")
         self.send_response(status)
         if etag:
             self.send_header("ETag", etag)
@@ -135,7 +181,7 @@ class ScheduleHandler(BaseHTTPRequestHandler):
                     raise ValueError("Expected JSON")
                 watch = Subscription.model_validate_json(self.rfile.read(length))
                 if self.mail and method == "POST":
-                    catalog = read_feed(self.database, self.exports)
+                    catalog = read_feed(self.store, self.exports)
                     movie = next(
                         (
                             row
@@ -147,9 +193,8 @@ class ScheduleHandler(BaseHTTPRequestHandler):
                     if movie is None:
                         raise ValueError("Unknown movie")
                     poster = movie.get("poster_url")
-            path = self.database.with_suffix(".subscriptions.db")
-            result = change_alert(
-                path, method, token, watch, self.mail, self.server.server_port, poster
+            result = self.store.change_alert(
+                method, token, watch, self.mail, self.server.server_port, poster
             )
         except ConfirmationLimit:
             self.respond(429, '{"error":"Confirmation limit reached"}', "application/json")
@@ -157,7 +202,7 @@ class ScheduleHandler(BaseHTTPRequestHandler):
             self.respond(409, '{"error":"Duplicate alert"}', "application/json")
         except ValueError:
             self.respond(422, '{"error":"Invalid preferences"}', "application/json")
-        except (sqlite3.Error, OSError):
+        except OSError:
             self.respond(503, '{"error":"Storage unavailable"}', "application/json")
         else:
             if result is None:
@@ -197,14 +242,19 @@ class ScheduleHandler(BaseHTTPRequestHandler):
         if path == "/healthz":
             self.respond(200, '{"status":"ok"}', "application/json")
         elif path == "/readyz":
-            if storage_ready(self.database, self.exports):
+            if storage_ready(self.store, self.exports):
                 self.respond(200, '{"status":"ready"}', "application/json")
             else:
                 self.respond(503, '{"status":"unavailable"}', "application/json")
         elif self.path == "/subscriptions":
             self.subscription()
         elif path == "/cines.json":
-            self.respond(200, json.dumps(saved_venues(self.database.parent)), "application/json")
+            try:
+                venues = self.store.saved_venues()
+            except (OSError, ValueError):
+                self.respond(503, '{"error":"Venue directory unavailable"}', "application/json")
+                return
+            self.respond(200, json.dumps(venues), "application/json")
         elif path == "/":
             self.respond(200, render_page(email=self.mail is not None), "text/html")
         elif path in {"/api/schedules", "/cartelera.json"}:
@@ -213,40 +263,22 @@ class ScheduleHandler(BaseHTTPRequestHandler):
             ):
                 self.respond(401, '{"error":"Sign in required"}', "application/json")
                 return
-            if path == "/cartelera.json" and not self.database.exists() and not self.exports:
-                self.respond(200, "[]", "application/json")
-                return
             try:
-                records = read_feed(self.database, self.exports)
-            except (sqlite3.Error, ValueError, OSError) as error:
-                self.feed_summary = f"error={type(error).__name__}"
+                if path == "/cartelera.json":
+                    body, etag, self.feed_summary = self.catalog.get()
+                else:
+                    body, etag, self.feed_summary = encode_feed(read_feed(self.store, self.exports))
+            except (ValueError, OSError) as error:
+                self.feed_summary = f"error={type(error.__cause__ or error).__name__}"
                 self.respond(503, '{"error":"Schedule feed unavailable"}', "application/json")
                 return
-            if path == "/cartelera.json":
-                # Keep the public viewer independent of future private API fields.
-                fields = (
-                    "chain",
-                    "cinema",
-                    "date",
-                    "observed_at",
-                    "title",
-                    "url",
-                    "poster_url",
-                    "times",
-                )
-                records = [{field: row[field] for field in fields} for row in records]
-            count = sum(len(record["times"] or []) for record in records)
-            latest = max((record["observed_at"] for record in records), default="none")
-            self.feed_summary = f"schedules={len(records)} showtimes={count} latest={latest}"
-            body = json.dumps(records, ensure_ascii=False, separators=(",", ":"))
-            etag = '"' + hashlib.sha256(body.encode()).hexdigest() + '"'
             self.respond(200, body, "application/json", etag)
         else:
             self.send_error(404)
 
 
 def local_server(
-    database: Path,
+    database: Path | Repository,
     port: int,
     password: str | None,
     exports: list[Path],
@@ -254,10 +286,12 @@ def local_server(
     *,
     bind: str = "127.0.0.1",
 ) -> ThreadingHTTPServer:
+    store = repository_for(database)
     handler = partial(
         ScheduleHandler,
-        database=database,
+        database=store,
         auth=Auth(password) if password else None,
+        catalog=PublicCatalog(store, exports),
         exports=exports,
         mail=mail,
     )
@@ -265,7 +299,7 @@ def local_server(
 
 
 def serve(
-    database: Path,
+    database: Path | Repository,
     port: int,
     password: str | None,
     exports: list[Path],

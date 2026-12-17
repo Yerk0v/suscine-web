@@ -4,7 +4,6 @@ import argparse
 import json
 import os
 import re
-import sqlite3
 import sys
 from collections.abc import Iterator
 from datetime import UTC, date, datetime
@@ -18,7 +17,8 @@ from suscine.browser import SANTIAGO, collect_schedule
 from suscine.diff import compare, load_capture, parse_capture
 from suscine.mail import Mail
 from suscine.rendered import ORIGIN, Picker, rendered_screenings
-from suscine.storage import DEFAULT_DB, save_capture
+from suscine.repository import repository_for
+from suscine.storage import DEFAULT_DB
 
 
 class Page(HTMLParser):
@@ -183,13 +183,13 @@ def main() -> int:
             output = json.dumps(result, ensure_ascii=False, indent=2)
             if args.db:
                 capture = CinepolisCapture.model_validate_json(output, strict=True)
-                result["changes"] = save_capture(args.db, *capture.as_capture())
+                result["changes"] = repository_for(args.db).save_capture(*capture.as_capture())
             if args.output:
                 args.output.write_text(output + "\n", encoding="utf-8")
             else:
                 print(output)
             log_collection(result)
-        except (ValueError, OSError, sqlite3.Error) as exc:
+        except (ValueError, OSError) as exc:
             print(f"Error: {exc}", file=sys.stderr)
             return 1
         return 0
@@ -206,7 +206,7 @@ def main() -> int:
             parser.error("--port must be between 1 and 65535")
         try:
             count = notify(args.db, args.port, Mail.load() if args.send else None)
-        except (OSError, ValueError, sqlite3.Error) as exc:
+        except (OSError, ValueError) as exc:
             print(f"Cannot process alerts ({type(exc).__name__})", file=sys.stderr)
             return 1
         print(f"{'Sent' if args.send else 'Would send'}: {count}")
@@ -253,9 +253,10 @@ def main() -> int:
         args = parser.parse_args(sys.argv[2:])
         try:
             captures = sorted((load_capture(path) for path in args.exports), key=lambda c: c[2])
+            store = repository_for(args.db)
             for capture in captures:
-                print(json.dumps(save_capture(args.db, *capture), ensure_ascii=False))
-        except (ValueError, OSError, sqlite3.Error) as exc:
+                print(json.dumps(store.save_capture(*capture), ensure_ascii=False))
+        except (ValueError, OSError) as exc:
             print(f"Error: {exc}", file=sys.stderr)
             return 1
         return 0
@@ -328,7 +329,7 @@ def main() -> int:
                 args.cinema.strip(), args.limit, args.date or today, args.movie
             )
             if args.db:
-                result["changes"] = save_capture(args.db, *parse_capture(result))
+                result["changes"] = repository_for(args.db).save_capture(*parse_capture(result))
         else:
             if args.rendered_html:
                 html = args.rendered_html.read_text(encoding="utf-8")
@@ -369,7 +370,7 @@ def main() -> int:
             args.output.write_text(output + "\n", encoding="utf-8")
         if args.browser:
             log_collection(result)
-    except (httpx.HTTPError, ValueError, OSError, sqlite3.Error) as exc:
+    except (httpx.HTTPError, ValueError, OSError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
     return 0

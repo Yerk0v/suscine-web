@@ -357,3 +357,74 @@ def test_request_logs_exclude_paths_queries_and_secrets(tmp_path, capsys):
     logs = capsys.readouterr().err
     assert "secret-example" not in logs and "127.0.0.1" not in logs
     assert "method=GET http=200" in logs
+
+
+def test_viewer_reuses_public_catalog_until_storage_changes(tmp_path):
+    from threading import Thread
+    from unittest.mock import patch
+
+    import httpx
+
+    from suscine.server import local_server, read_feed
+
+    database = tmp_path / "test.db"
+    movie_url = "https://www.cinemark.cl/pelicula/example"
+    movie = {"title": "A", "status": "no_screenings", "screenings": []}
+    day = date(2026, 12, 23)
+
+    def save(hour, title):
+        observed = datetime(2026, 12, 20, hour, tzinfo=UTC)
+        save_capture(database, "Cinema", day, observed, {movie_url: movie | {"title": title}})
+
+    with (
+        local_server(database, 0, None, []) as server,
+        patch("suscine.server.read_feed", wraps=read_feed) as read,
+    ):
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with httpx.Client(
+                base_url=f"http://127.0.0.1:{server.server_port}", trust_env=False
+            ) as client:
+                assert client.get("/cartelera.json").json() == []
+                save(10, "A")
+                response = client.get("/cartelera.json")
+                assert response.json()[0]["title"] == "A"
+                headers = {"If-None-Match": response.headers["etag"]}
+                assert client.get("/cartelera.json", headers=headers).status_code == 304
+                assert client.get("/cartelera.json").content == response.content
+                assert client.get("/api/schedules", headers=headers).status_code == 401
+                assert read.call_count == 1
+                save(11, "B")
+                assert client.get("/cartelera.json", headers=headers).json()[0]["title"] == "B"
+                poster = "https://cdn.cinemark.cl/content/posters/HO123.jpg"
+                (tmp_path / "picker.json").write_text(
+                    json.dumps({"movies": [{"url": movie_url, "poster_url": poster}]})
+                )
+                assert client.get("/cartelera.json").json()[0]["poster_url"] == poster
+                assert read.call_count == 3
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+def test_catalog_shares_concurrent_build_and_retries_changed_export(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from suscine.server import PublicCatalog
+
+    export = tmp_path / "example.json"
+    export.write_text("initial")
+    read = Mock(return_value=[])
+    monkeypatch.setattr("suscine.server.read_feed", read)
+    catalog = PublicCatalog(tmp_path / "test.db", [export])
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        responses = list(pool.map(lambda _: catalog.get(), range(20)))
+    assert len(set(responses)) == 1
+    assert read.call_count == 1
+    export.write_text("invalid export")
+    read.side_effect = [ValueError(), []]
+    with pytest.raises(ValueError):
+        catalog.get()
+    assert catalog.get() == responses[0]
+    assert read.call_count == 3

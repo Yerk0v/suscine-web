@@ -92,10 +92,24 @@ flowchart TB
 
 ### Storage migration
 
-Keep SQLite for local use. Introduce a small repository interface around
-the operations already exercised by tests. Run the same contract tests
-against SQLite and the Firestore emulator before changing cloud storage.
-The browser talks only to the viewer API.
+The viewer, worker and collectors use the [repository contract](../src/suscine/repository.py).
+A local database path selects [LocalRepository](../src/suscine/local.py).
+It uses the same two SQLite stores, venue directory and worker state files.
+Existing installations need no migration. The browser talks only to the viewer API.
+
+The repository owns how data is saved. For example, a capture commits its
+schedule and new event IDs together. The notification service decides which
+events match, grouping them by movie before comparing preferences. Each
+alert is rechecked during delivery. The local adapter serializes senders
+and commits one receipt per screening after a successful email. A failed
+send leaves the alert eligible for retry. Preview mode opens read-only storage.
+
+Run `uv run pytest -q tests/test_repository.py` for the shared contract.
+The [tests](../tests/test_repository.py) exercise replay, cache revisions,
+worker state, private links, failure recovery and concurrent senders.
+Add the Firestore emulator as another fixture before changing the default.
+The local CLI process lock and SQLite cleanup command remain local concerns.
+A distributed worker still needs a durable lease and delivery claims.
 
 | Proposed documents | Responsibility |
 | --- | --- |
@@ -114,9 +128,11 @@ showtime eligibility before sending. Test the recovery window explicitly.
 
 **Read costs matter even with five users.** A full scan of 165 documents
 every 15 seconds for five open tabs would cost 198,000 document reads per
-hour. Today's ETag saves response bytes after the feed is built. Check a
-small revision first and cache the rendered catalog per instance so an
-unchanged refresh can skip the scan. Measure reads in addition to latency.
+hour. The local viewer shares a rendered public catalog across requests.
+It checks SQLite, picker and export file metadata before reuse and bypasses
+the cache when a SQLite journal or WAL is present. The protected API reads
+the feed independently. For Firestore, replace file metadata with a small
+catalog revision document. Measure reads in addition to latency.
 
 Before cutover, stop local writers and back up the two stores and worker
 state. Rehearse a migration with synthetic records, including private links,
@@ -166,7 +182,8 @@ workflow for plans and approved changes. Only CI exists today.
    1,000 recipients, 10,000 alerts, 100,000 screenings and 50 concurrent
    viewers. Replay 10,000 duplicate events. Record wall time, peak memory,
    database growth, p95 request latency and duplicate delivery count.
-   Simulate inboxes and providers. These are test targets, not results.
+   Simulate inboxes and providers. See the [local benchmark](benchmarks.md)
+   for commands, measurements and limitations.
 2. **Emulator.** Repeat the storage contracts and exercise simultaneous
    claims, canceled alerts, replays, stale observations and lease expiry.
 3. **Cloud trial.** Review [provider restrictions](../LEGAL.md) first.
