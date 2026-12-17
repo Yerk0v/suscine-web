@@ -1,8 +1,8 @@
 # Changelog
 
-## 0.1.0 (unreleased)
+## [0.1.0](https://github.com/Yerk0v/suscine-web/releases/tag/v0.1.0) · 2026-12-16
 
-First local release candidate for Chilean cinema alerts.
+First local release for Chilean cinema alerts.
 
 - Browse Cinemark and Cinépolis schedules, search movies and choose dates,
   cinemas, language and format from a mobile-friendly Spanish interface.
