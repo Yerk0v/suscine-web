@@ -1,9 +1,11 @@
-"""Backend contract. Add a clean emulator factory to the fixture when available."""
+"""Storage contracts shared by SQLite and the optional emulator."""
 
+import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from threading import Barrier
 from unittest.mock import Mock
+from uuid import uuid4
 
 import pytest
 
@@ -66,7 +68,25 @@ def confirm(store):
     return result["token"]
 
 
-def test_baseline_replay_and_cache_revision(store):
+EMULATOR = os.getenv("SUSCINE_TEST_FIRESTORE") == "1"
+
+
+@pytest.fixture(params=["sqlite", "firestore"] if EMULATOR else ["sqlite"])
+def schedules(request, store):
+    if request.param == "sqlite":
+        yield store
+        return
+    from suscine.firestore import FirestoreSchedules, emulator_client
+
+    client = emulator_client()
+    try:
+        yield FirestoreSchedules(client, uuid4().hex)
+    finally:
+        client.close()
+
+
+def test_baseline_replay_and_cache_revision(schedules):
+    store = schedules
     store.check_ready()
     catalog = PublicCatalog(store, [])
     assert catalog.get()[0] == "[]"
@@ -144,3 +164,65 @@ def test_injected_backend_does_not_require_local_files():
     backend.catalog_revision.return_value = 2
     catalog.get()
     assert backend.read_schedules.call_count == 2
+
+
+def test_concurrent_captures_emit_one_event(schedules):
+    save(schedules)
+    stamp = datetime.now(UTC) + timedelta(seconds=1)
+    barrier = Barrier(2)
+
+    def capture(_):
+        barrier.wait(timeout=10)
+        return save(schedules, "20:00", observed=stamp)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(capture, range(2)))
+    assert sorted(len(result["events"]) for result in results) == [0, 1]
+    assert len(list(schedules.events())) == 1
+
+
+def test_cinepolis_repeated_showtimes_and_poster(schedules):
+    url = "https://cinepolis.com/cl#example"
+    poster = "https://pimcore-content.cinepolis.com/assets/Chile/Tickets/Movies/Test/Es/test.jpg"
+    row = dict(
+        cinema="North",
+        local_date=str(DAY),
+        local_time="19:00",
+        timezone="America/Santiago",
+        language="Subtitulada",
+        format=None,
+    )
+    movie = dict(
+        title="Test", cinema_id="north", poster_url=poster, status="observed", screenings=[row, row]
+    )
+    now = datetime.now(UTC)
+    schedules.save_capture("North", DAY, now, {url: movie})
+    movie["poster_url"] = None
+    movie["screenings"].append(dict(row, local_time="21:00", format="4DX + 3D"))
+    result = schedules.save_capture("North", DAY, now + timedelta(seconds=1), {url: movie})
+    assert [event["local_time"] for event in result["events"]] == ["21:00"]
+    (record,) = read_feed(schedules, [])
+    assert record["poster_url"] == poster
+    assert record["times"] == [["19:00", None, "Subtitulada"]] * 2 + [
+        ["21:00", "4DX + 3D", "Subtitulada"]
+    ]
+
+
+def test_invalid_capture_preserves_schedule_and_revision(schedules):
+    save(schedules, "19:00")
+    revision = schedules.catalog_revision()
+    with pytest.raises(ValueError, match="HH:MM"):
+        save(schedules, "25:00", observed=datetime.now(UTC) + timedelta(seconds=1))
+    assert schedules.catalog_revision() == revision
+    assert read_feed(schedules, [])[0]["times"] == [["19:00", "2D", "Español"]]
+    assert not list(schedules.events())
+
+
+@pytest.mark.skipif(not EMULATOR, reason="Requires the optional Firestore package")
+@pytest.mark.parametrize("host", ["", "example.com:8080", "127.0.0.1:0", "127.0.0.1:65536"])
+def test_reject_non_emulator_target(monkeypatch, host):
+    from suscine.firestore import emulator_client
+
+    monkeypatch.setenv("FIRESTORE_EMULATOR_HOST", host)
+    with pytest.raises(ValueError, match="local Firestore"):
+        emulator_client()

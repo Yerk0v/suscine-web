@@ -107,9 +107,28 @@ send leaves the alert eligible for retry. Preview mode opens read-only storage.
 Run `uv run pytest -q tests/test_repository.py` for the shared contract.
 The [tests](../tests/test_repository.py) exercise replay, cache revisions,
 worker state, private links, failure recovery and concurrent senders.
-Add the Firestore emulator as another fixture before changing the default.
+SQLite remains the default for every CLI command.
 The local CLI process lock and SQLite cleanup command remain local concerns.
 A distributed worker still needs a durable lease and delivery claims.
+
+#### Local Firestore tests
+
+Run `scripts/test-firestore.sh` with Docker and uv. CI runs the same command.
+The first run downloads the pinned Google Cloud CLI emulator image and the
+optional Firestore Python dependencies. The script starts a temporary
+container on a random loopback port and stops it on exit. It uses anonymous
+credentials, the synthetic project `demo-suscine` and a separate document
+namespace for each test. No database files or account credentials are mounted.
+
+[FirestoreSchedules](../src/suscine/firestore.py) implements only the schedule
+and event portion of the contract. A transaction reads the affected schedules
+and checks existing event IDs before writing schedules, new events and the
+catalog revision together. The tests compare both backends on stale and
+concurrent captures, replay, invalid times, poster retention and repeated
+Cinépolis showtimes. Subscription, delivery and worker state tests still
+use SQLite. The emulator does not measure production latency or read costs.
+
+#### Proposed cloud schema
 
 | Proposed documents | Responsibility |
 | --- | --- |

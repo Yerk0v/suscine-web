@@ -15,6 +15,11 @@ dependencies = [
 [project.scripts]
 suscine = "suscine.cli:main"
 
+[project.optional-dependencies]
+firestore = [
+    "google-cloud-firestore>=2.21,<3",
+]
+
 [dependency-groups]
 dev = ["pytest>=8,<10", "ruff>=0.9,<1"]
 notebook = ["ipykernel>=6,<8"]
