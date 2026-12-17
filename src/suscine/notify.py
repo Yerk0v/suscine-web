@@ -1,15 +1,13 @@
 """Match saved showtime additions against verified subscriptions."""
 
-import json
 import secrets
-import sqlite3
-from contextlib import closing
+from collections import defaultdict
 from datetime import UTC, date, datetime
 from pathlib import Path
 
 from suscine.browser import SANTIAGO
 from suscine.mail import Mail, email_html, link
-from suscine.storage import read_schedules
+from suscine.repository import Repository, repository_for
 from suscine.subscriptions import Subscription, digest
 
 
@@ -23,79 +21,59 @@ def matches(watch: Subscription, event: dict) -> bool:
     )
 
 
-def current_events(database: Path, now: datetime):
+def current_events(store: Repository, now: datetime):
     # An added screening might have disappeared before the next delivery run.
     current = {
         (row["url"], row["cinema"], row["date"], *screening): row["poster_url"]
-        for row in read_schedules(database)
+        for row in store.read_schedules()
         for screening in row["times"] or []
     }
-    with closing(sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)) as db:
-        for payload, observed in db.execute("SELECT payload, observed FROM events"):
-            event = json.loads(payload)
-            day, hour = event["local_date"], event["local_time"]
-            start = datetime.fromisoformat(f"{day}T{hour}").replace(tzinfo=SANTIAGO)
-            key = (event["url"], event["cinema"], day, hour, event["format"], event["language"])
-            if start > now and key in current:
-                event["poster_url"] = current[key]
-                yield event, observed
+    for event, observed in store.events():
+        day, hour = event["local_date"], event["local_time"]
+        start = datetime.fromisoformat(f"{day}T{hour}").replace(tzinfo=SANTIAGO)
+        key = (event["url"], event["cinema"], day, hour, event["format"], event["language"])
+        if start > now and key in current:
+            event["poster_url"] = current[key]
+            yield event, observed
 
 
 def notify(
-    database: Path,
+    database: Path | Repository,
     port: int,
     mail: Mail | None = None,
     *,
     verified: set[tuple[str, str, str]] | None = None,
 ) -> int:
     """Count emails by default. Serialize delivery claims across local runs."""
-    path = database.with_suffix(".subscriptions.db")
-    if not path.exists() or not database.exists():
+    store = repository_for(database)
+    if not store.has_schedules():
         return 0
     count = 0
-    mode = "rw" if mail else "ro"
-    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=" + mode, uri=True)) as db:
-        if not db.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='confirmations'"
-        ).fetchone():
-            return 0  # Older databases contain only unverified local subscriptions.
-        db.execute("PRAGMA foreign_keys=ON")
-        events = [
-            (event, observed)
-            for event, observed in current_events(database, datetime.now(UTC))
-            if verified is None or (event["url"], event["cinema"], event["local_date"]) in verified
-        ]
-        if not events:
+    with store.deliveries(preview=mail is None) as ledger:
+        if ledger is None:
             return 0
-        alerts = db.execute(
-            "SELECT id, confirmed FROM confirmations WHERE confirmed IS NOT NULL "
-            "ORDER BY confirmed, id"
-        ).fetchall()
+        alerts = ledger.confirmations()
+        if not alerts:
+            return 0
+        by_movie = defaultdict(list)
+        for event, observed in current_events(store, datetime.now(UTC)):
+            scope = (event["url"], event["cinema"], event["local_date"])
+            if verified is None or scope in verified:
+                by_movie[event["url"]].append((event, observed))
+        if not by_movie:
+            return 0
         seen = set()
         for key, confirmed in alerts:
-            with db:
-                if mail:
-                    db.execute("BEGIN IMMEDIATE")
-                row = db.execute(
-                    "SELECT email, preferences FROM subscriptions WHERE id=?", (key,)
-                ).fetchone()
-                if not row:
+            with ledger.alert(key) as watch:
+                if watch is None:
                     continue
-                email, preferences = row
-                watch = Subscription(email=email, **json.loads(preferences))
-                recipient = digest(email.casefold())
+                recipient = digest(watch.email.casefold())
                 pending = []
-                for event, observed in events:
+                for event, observed in by_movie.get(watch.url, ()):
                     if confirmed > observed or not matches(watch, event):
                         continue
                     pair = (event["event_id"], recipient)
-                    # Preview has no delivery rows for earlier alerts in this run.
-                    if (
-                        pair in seen
-                        or db.execute(
-                            "SELECT 1 FROM deliveries WHERE event=? AND recipient=?", pair
-                        ).fetchone()
-                    ):
+                    if pair in seen or ledger.delivered(*pair):
                         continue
                     seen.add(pair)
                     pending.append(event)
@@ -104,13 +82,8 @@ def notify(
                 if mail:
                     token = secrets.token_urlsafe(32)
                     send_showtimes(mail, watch, pending, link(port, token))
-                    # One unique management link per email, one receipt per screening.
-                    db.executemany(
-                        "INSERT INTO deliveries(event,recipient,management,id) VALUES(?,?,?,?)",
-                        (
-                            (event["event_id"], recipient, digest(token) if i == 0 else None, key)
-                            for i, event in enumerate(pending)
-                        ),
+                    ledger.record(
+                        key, recipient, [event["event_id"] for event in pending], digest(token)
                     )
                 count += 1
     return count

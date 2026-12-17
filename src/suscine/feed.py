@@ -7,7 +7,8 @@ from typing import Literal
 from pydantic import AwareDatetime, BaseModel, field_serializer
 
 from suscine.captures import CinepolisCapture, Hour, Text
-from suscine.storage import read_schedules, schedule_record
+from suscine.repository import Repository, repository_for
+from suscine.storage import schedule_record
 
 
 class Schedule(BaseModel):
@@ -25,10 +26,9 @@ class Schedule(BaseModel):
         return value.astimezone(UTC).isoformat()
 
 
-def read_feed(database: Path, exports: list[Path]) -> list[dict]:
-    records = []
-    if database.exists() or not exports:
-        records = read_schedules(database)
+def read_feed(database: Path | Repository, exports: list[Path]) -> list[dict]:
+    store = repository_for(database)
+    records = store.read_schedules() if store.has_schedules() or not exports else []
     for path in exports:
         capture = CinepolisCapture.model_validate_json(path.read_bytes(), strict=True)
         cinema, day, observed, movies = capture.as_capture()

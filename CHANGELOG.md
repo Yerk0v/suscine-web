@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Add a synthetic load benchmark and reuse unchanged public catalog responses.
+- Separate storage access from worker planning, feed rendering and delivery.
+  Local database paths and stored alerts remain compatible.
+
 ## [0.1.0](https://github.com/Yerk0v/suscine-web/releases/tag/v0.1.0) · 2026-12-16
 
 First local release for Chilean cinema alerts.

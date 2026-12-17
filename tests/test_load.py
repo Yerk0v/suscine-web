@@ -16,10 +16,10 @@ from unittest.mock import patch
 import httpx
 
 from suscine.browser import SANTIAGO
+from suscine.local import LocalRepository
 from suscine.notify import notify
 from suscine.server import local_server
-from suscine.storage import save_capture
-from suscine.subscriptions import Subscription, change_alert
+from suscine.subscriptions import Subscription
 from suscine.worker import plan
 
 
@@ -39,7 +39,6 @@ class Inbox:
 
 
 def seed_alerts(database, now, size, mail):
-    path = database.with_suffix(".subscriptions.db")
     # Simulate registrations over time, keeping the real hourly limits enabled.
     with patch("suscine.subscriptions.datetime") as clock:
         for index in range(size):
@@ -63,8 +62,8 @@ def seed_alerts(database, now, size, mail):
                     "format": "",
                 }
             )
-            change_alert(path, "POST", "", alert, mail)
-            confirmed = change_alert(path, "CONFIRM", mail.challenge, None)
+            database.change_alert("POST", "", alert, mail)
+            confirmed = database.change_alert("CONFIRM", mail.challenge, None)
             assert confirmed
             mail.challenge = None
 
@@ -98,7 +97,7 @@ def collect(database, now, size, step):
             if cinema % 2:
                 movie["cinema_id"] = f"cinema-{cinema}"
             movies[movie_url(cinema, film)] = movie
-        result = save_capture(database, name, day, now + timedelta(seconds=step), movies)
+        result = database.save_capture(name, day, now + timedelta(seconds=step), movies)
         assert not result["skipped"]
         events += len(result["events"])
     return events
@@ -144,7 +143,7 @@ def measure_catalog(database, size, viewers):
 
 
 def benchmark(directory: Path, size: int, viewers: int):
-    database = directory / "benchmark.db"
+    database = LocalRepository(directory / "benchmark.db")
     now = datetime.now(UTC)
     mail = Inbox()
     report = {"alerts": size, "recipients": size // 10}

@@ -7,6 +7,7 @@ import pytest
 
 from suscine import cli, worker
 from suscine.browser import SANTIAGO, AccessBlocked, open_public_page
+from suscine.local import LocalRepository
 from suscine.storage import read_schedules
 from suscine.subscriptions import Subscription, change_alert
 from suscine.worker import Lookup
@@ -275,7 +276,9 @@ def test_cinemark_failure_keeps_verified_day_and_defers_chain(db, monkeypatch):
     session.assert_called_once_with("A", "example", DAY, budget=ANY)
     assert read.call_count == 2
     assert len(read_schedules(db)) == 1
-    notify.assert_called_once_with(db, 8000, None, verified={(CINEMARK, "A", str(DAY))})
+    notify.assert_called_once_with(
+        LocalRepository(db), 8000, None, verified={(CINEMARK, "A", str(DAY))}
+    )
 
 
 def test_suspension_persists_and_resume_is_offline(db, monkeypatch, capsys):
