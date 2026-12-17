@@ -31,7 +31,7 @@ jobs:
       - name: Check release tag against the package version
         if: github.ref_type == 'tag'
         run: |
-          version=$(uv run --locked python -c 'from importlib.metadata import version; print(version("suscine"))')
+          version=$(uv run --locked python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
           test "$GITHUB_REF_NAME" = "v$version"
       - name: Check Python style
         run: |
