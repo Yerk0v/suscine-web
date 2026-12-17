@@ -1,6 +1,7 @@
-"""Opt-in Gmail delivery for the loopback server."""
+"""Opt-in Gmail delivery with an explicit, trusted link origin."""
 
 import os
+import re
 import smtplib
 import ssl
 from dataclasses import dataclass, field
@@ -20,6 +21,7 @@ class Mail:
 
     @classmethod
     def load(cls):
+        public_origin()
         config = {**dotenv_values(".env", interpolate=False), **os.environ}
         try:
             username = TypeAdapter(EmailStr).validate_python(config["SMTP_USERNAME"])
@@ -50,8 +52,20 @@ class Mail:
             client.send_message(message)
 
 
+def public_origin() -> str:
+    """Only accept an operator-supplied HTTPS hostname. Never use an HTTP Host header."""
+    value = os.environ.get("SUSCINE_PUBLIC_URL", "")
+    if not value:
+        return ""
+    label = r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?"
+    if not re.fullmatch(rf"https://(?:{label}\.)+[a-zA-Z]{{2,63}}/?", value):
+        raise ValueError("SUSCINE_PUBLIC_URL must be an HTTPS origin without a path")
+    return value.rstrip("/")
+
+
 def link(port: int, token: str) -> str:
-    return f"http://127.0.0.1:{port}/#alerta={token}"
+    origin = public_origin() or f"http://127.0.0.1:{port}"
+    return f"{origin}/#alerta={token}"
 
 
 def email_html(
@@ -84,6 +98,11 @@ def email_html(
     else:
         action = button(manage.split("#")[0], "Ver cartelera")
         note = "Horarios en hora de Santiago. Revisa la disponibilidad en el cine."
+    hint = (
+        "Guarda este correo. El enlace para administrar tu alerta es privado."
+        if manage.startswith("https://")
+        else "Abre los enlaces en el computador que ejecuta Suscine."
+    )
     return f"""<!doctype html>
 <html lang="es-CL"><body style="margin:0;padding:20px;background:#141418">
 <div style="max-width:480px;margin:auto;overflow-wrap:anywhere;
@@ -95,5 +114,5 @@ font:16px/1.5 Arial,sans-serif;color:#fff6e6">
 <p>{action}</p>
 <p style="color:#d0c9c4;font-size:14px">{note}</p>
 <a style="color:#ffb398" href="{escape(manage)}">Editar o cancelar mi alerta</a>
-<p style="color:#d0c9c4;font-size:13px">Abre los enlaces en el computador que ejecuta Suscine.</p>
+<p style="color:#d0c9c4;font-size:13px">{hint}</p>
 </div></body></html>"""

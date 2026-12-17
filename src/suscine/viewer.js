@@ -301,6 +301,9 @@ async function subscription(method, token, watch) {
     });
     if (response.status === 404) return null;
     if (response.status === 409) throw new Error("Ya existe una alerta con estos datos.");
+    if (response.status === 429) {
+        throw new Error("Se alcanzó el límite de correos de confirmación. Inténtalo en una hora.");
+    }
     if (response.status === 422) throw new Error("Revisa el correo y las preferencias.");
     if (!response.ok) throw new Error("No pudimos guardar los cambios. Inténtalo de nuevo.");
     return response.json();

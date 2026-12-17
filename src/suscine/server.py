@@ -11,7 +11,7 @@ from urllib.parse import quote, urlsplit
 from suscine.auth import LIFETIME, Auth
 from suscine.feed import read_feed
 from suscine.mail import Mail
-from suscine.subscriptions import DuplicateAlert, Subscription, change_alert
+from suscine.subscriptions import ConfirmationLimit, DuplicateAlert, Subscription, change_alert
 from suscine.venues import saved_venues
 
 TEMPLATE = Path(__file__).with_name("template.html")
@@ -70,6 +70,8 @@ class ScheduleHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", f"{content_type}; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
+        if status == 429:
+            self.send_header("Retry-After", "3600")
         if status == 401:
             self.send_header(
                 "WWW-Authenticate",
@@ -106,6 +108,8 @@ class ScheduleHandler(BaseHTTPRequestHandler):
             result = change_alert(
                 path, method, token, watch, self.mail, self.server.server_port, poster
             )
+        except ConfirmationLimit:
+            self.respond(429, '{"error":"Confirmation limit reached"}', "application/json")
         except DuplicateAlert:
             self.respond(409, '{"error":"Duplicate alert"}', "application/json")
         except ValueError:

@@ -80,12 +80,14 @@ def capture(cinema, day, *times, cinemark=False):
 
 
 def test_plan_uses_active_dates_chain_and_shared_lookups(db, monkeypatch):
-    subscribe(db, confirmed=False, cinemas=["Pending"])
+    subscribe(db, confirmed=False, cinemas=["Pending"], email="pending@example.com")
     yesterday = str(TODAY - timedelta(days=1))
-    subscribe(db, cinemas=["Expired"], **{"from": yesterday, "to": yesterday})
+    subscribe(
+        db, cinemas=["Expired"], email="past@example.com", **{"from": yesterday, "to": yesterday}
+    )
     assert worker.plan(db, TODAY, 7) == []
     subscribe(db, mode="range", cinemas=["North", "South"], **{"from": yesterday})
-    subscribe(db, url=CINEPOLIS + "-two")
+    subscribe(db, url=CINEPOLIS + "-two", email="other@example.com")
     subscribe(db, chain="cinemark", url=CINEMARK)
     subscribe(db, chain="cinemark", url=CINEMARK + "-two")
     assert worker.plan(db, TODAY, 1) == sorted(

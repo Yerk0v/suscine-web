@@ -59,6 +59,27 @@ class Subscription(BaseModel):
         return self
 
 
+class ConfirmationLimit(ValueError):
+    """Too many confirmation emails in the last hour."""
+
+
+def reserve_confirmation(db: sqlite3.Connection, email: str, now: datetime) -> None:
+    """Run inside the subscription transaction so failed sends release the slot."""
+    db.execute("""CREATE TABLE IF NOT EXISTS confirmation_sends (
+        recipient TEXT NOT NULL, sent_at TEXT NOT NULL
+    )""")
+    cutoff = (now - timedelta(hours=1)).isoformat()
+    db.execute("DELETE FROM confirmation_sends WHERE sent_at <= ?", (cutoff,))
+    recipient = digest(email.casefold())
+    total, personal = db.execute(
+        "SELECT count(*), count(*) FILTER (WHERE recipient=?) FROM confirmation_sends",
+        (recipient,),
+    ).fetchone()
+    if total >= 30 or personal >= 5:
+        raise ConfirmationLimit()
+    db.execute("INSERT INTO confirmation_sends VALUES (?, ?)", (recipient, now.isoformat()))
+
+
 class DuplicateAlert(ValueError):
     pass
 
@@ -165,6 +186,7 @@ def change_alert(
             raise DuplicateAlert from exc
         result = watch.model_dump(by_alias=True)
         if method == "POST" and mail:
+            reserve_confirmation(db, watch.email, now)
             challenge = secrets.token_urlsafe(32)
             expires = (now + timedelta(hours=24)).isoformat()
             db.execute(
