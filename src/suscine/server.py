@@ -8,6 +8,7 @@ from contextlib import closing
 from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Lock
 from urllib.parse import quote, urlsplit
 
 from suscine.auth import LIFETIME, Auth
@@ -56,6 +57,69 @@ def storage_ready(database: Path, exports: list[Path]) -> bool:
     return True
 
 
+def encode_feed(records: list[dict]) -> tuple[str, str, str]:
+    count = sum(len(record["times"] or []) for record in records)
+    latest = max((record["observed_at"] for record in records), default="none")
+    summary = f"schedules={len(records)} showtimes={count} latest={latest}"
+    body = json.dumps(records, ensure_ascii=False, separators=(",", ":"))
+    etag = '"' + hashlib.sha256(body.encode()).hexdigest() + '"'
+    return body, etag, summary
+
+
+class PublicCatalog:
+    """Share one rendered public response across viewer requests in this process."""
+
+    def __init__(self, database: Path, exports: list[Path]):
+        self.database = database
+        self.exports = exports
+        self.lock = Lock()
+        self.revision = None
+        self.response = None
+
+    def signature(self):
+        # Bypass caching while SQLite may have changes outside the main file.
+        if any(Path(str(self.database) + suffix).exists() for suffix in ("-journal", "-wal")):
+            return None
+        files = [self.database, self.database.with_name("picker.json"), *self.exports]
+        revision = []
+        for path in files:
+            try:
+                info = path.stat()
+            except FileNotFoundError:
+                revision.append(None)
+            else:
+                revision.append(
+                    (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+                )
+        return revision
+
+    def get(self) -> tuple[str, str, str]:
+        with self.lock:
+            before = self.signature()
+            if before is not None and before == self.revision and self.response is not None:
+                return self.response
+
+            self.revision = self.response = None
+            records = []
+            if self.database.exists() or self.exports:
+                records = read_feed(self.database, self.exports)
+            # Keep any future private API fields out of the public response.
+            fields = (
+                "chain",
+                "cinema",
+                "date",
+                "observed_at",
+                "title",
+                "url",
+                "poster_url",
+                "times",
+            )
+            response = encode_feed([{key: row[key] for key in fields} for row in records])
+            if before is not None and before == self.signature():
+                self.revision, self.response = before, response
+            return response
+
+
 class ScheduleHandler(BaseHTTPRequestHandler):
     timeout = 15
     server_version = "Suscine"
@@ -70,8 +134,10 @@ class ScheduleHandler(BaseHTTPRequestHandler):
         auth: Auth | None,
         exports: list[Path],
         mail: Mail | None = None,
+        catalog: PublicCatalog | None = None,
         **kwargs,
     ):
+        self.catalog = catalog or PublicCatalog(database, exports)
         self.auth = auth
         self.mail = mail
         self.exports = exports
@@ -101,12 +167,12 @@ class ScheduleHandler(BaseHTTPRequestHandler):
         super().end_headers()
 
     def respond(self, status: int, body: str, content_type: str, etag: str | None = None) -> None:
-        data = body.encode("utf-8")
         if etag and self.headers.get("If-None-Match") == etag:
             self.send_response(304)
             self.send_header("ETag", etag)
             self.end_headers()
             return
+        data = body.encode("utf-8")
         self.send_response(status)
         if etag:
             self.send_header("ETag", etag)
@@ -213,33 +279,17 @@ class ScheduleHandler(BaseHTTPRequestHandler):
             ):
                 self.respond(401, '{"error":"Sign in required"}', "application/json")
                 return
-            if path == "/cartelera.json" and not self.database.exists() and not self.exports:
-                self.respond(200, "[]", "application/json")
-                return
             try:
-                records = read_feed(self.database, self.exports)
+                if path == "/cartelera.json":
+                    body, etag, self.feed_summary = self.catalog.get()
+                else:
+                    body, etag, self.feed_summary = encode_feed(
+                        read_feed(self.database, self.exports)
+                    )
             except (sqlite3.Error, ValueError, OSError) as error:
                 self.feed_summary = f"error={type(error).__name__}"
                 self.respond(503, '{"error":"Schedule feed unavailable"}', "application/json")
                 return
-            if path == "/cartelera.json":
-                # Keep the public viewer independent of future private API fields.
-                fields = (
-                    "chain",
-                    "cinema",
-                    "date",
-                    "observed_at",
-                    "title",
-                    "url",
-                    "poster_url",
-                    "times",
-                )
-                records = [{field: row[field] for field in fields} for row in records]
-            count = sum(len(record["times"] or []) for record in records)
-            latest = max((record["observed_at"] for record in records), default="none")
-            self.feed_summary = f"schedules={len(records)} showtimes={count} latest={latest}"
-            body = json.dumps(records, ensure_ascii=False, separators=(",", ":"))
-            etag = '"' + hashlib.sha256(body.encode()).hexdigest() + '"'
             self.respond(200, body, "application/json", etag)
         else:
             self.send_error(404)
@@ -258,6 +308,7 @@ def local_server(
         ScheduleHandler,
         database=database,
         auth=Auth(password) if password else None,
+        catalog=PublicCatalog(database, exports),
         exports=exports,
         mail=mail,
     )

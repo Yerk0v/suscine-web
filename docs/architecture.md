@@ -114,9 +114,11 @@ showtime eligibility before sending. Test the recovery window explicitly.
 
 **Read costs matter even with five users.** A full scan of 165 documents
 every 15 seconds for five open tabs would cost 198,000 document reads per
-hour. Today's ETag saves response bytes after the feed is built. Check a
-small revision first and cache the rendered catalog per instance so an
-unchanged refresh can skip the scan. Measure reads in addition to latency.
+hour. The local viewer shares a rendered public catalog across requests.
+It checks SQLite, picker and export file metadata before reuse and bypasses
+the cache when a SQLite journal or WAL is present. The protected API reads
+the feed independently. For Firestore, replace file metadata with a small
+catalog revision document. Measure reads in addition to latency.
 
 Before cutover, stop local writers and back up the two stores and worker
 state. Rehearse a migration with synthetic records, including private links,
