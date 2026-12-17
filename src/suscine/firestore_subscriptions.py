@@ -18,6 +18,7 @@ class FirestoreSubscriptions:
         root = client.collection("runs").document(namespace)
         self.subscriptions = root.collection("subscriptions")
         self.confirmations = root.collection("confirmations")
+        self.aliases = root.collection("management_links")
         self.unique = root.collection("unique_alerts")
         self.window = root.collection("limits").document("confirmations")
 
@@ -82,7 +83,14 @@ class FirestoreSubscriptions:
         if method != "POST":
             prior = ref.get(transaction=tx).to_dict()
             if not prior:
-                return None
+                alias = self.aliases.document(key).get(transaction=tx).to_dict()
+                if not alias:
+                    return None
+                key = alias["id"]
+                ref = self.subscriptions.document(key)
+                prior = ref.get(transaction=tx).to_dict()
+                if not prior:
+                    return None
             if method == "DELETE":
                 self._remove(tx, ref, prior)
                 return {"removed": True}

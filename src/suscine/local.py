@@ -143,7 +143,11 @@ class LocalDeliveries:
             ).fetchone()
             yield Subscription(email=row[0], **json.loads(row[1])) if row else None
 
-    def delivered(self, event_id: str, recipient: str) -> bool:
+    def claim(self, recipient: str, events: list[str]) -> set[str]:
+        # BEGIN IMMEDIATE already excludes competing senders until the alert exits.
+        return {event for event in events if not self._delivered(event, recipient)}
+
+    def _delivered(self, event_id: str, recipient: str) -> bool:
         return (
             self.db.execute(
                 "SELECT 1 FROM deliveries WHERE event=? AND recipient=?", (event_id, recipient)

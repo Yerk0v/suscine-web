@@ -5,7 +5,6 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from threading import Barrier
 from unittest.mock import Mock, patch
-from uuid import uuid4
 
 import pytest
 
@@ -15,7 +14,7 @@ from suscine.local import LocalRepository
 from suscine.notify import notify
 from suscine.repository import Repository
 from suscine.server import PublicCatalog
-from suscine.subscriptions import DuplicateAlert, Subscription
+from suscine.subscriptions import DuplicateAlert, Subscription, digest
 from suscine.worker import Lookup, plan
 
 URL = "https://www.cinemark.cl/pelicula/test"
@@ -71,18 +70,9 @@ def confirm(store):
 EMULATOR = os.getenv("SUSCINE_TEST_FIRESTORE") == "1"
 
 
-@pytest.fixture(params=["sqlite", "firestore"] if EMULATOR else ["sqlite"])
-def schedules(request, store):
-    if request.param == "sqlite":
-        yield store
-        return
-    from suscine.firestore import FirestoreSchedules, emulator_client
-
-    client = emulator_client()
-    try:
-        yield FirestoreSchedules(client, uuid4().hex)
-    finally:
-        client.close()
+@pytest.fixture
+def schedules(alert_store):
+    return alert_store
 
 
 def test_baseline_replay_and_cache_revision(schedules):
@@ -102,7 +92,8 @@ def test_baseline_replay_and_cache_revision(schedules):
     assert [row["event_id"] for row, _ in store.events()] == [event["event_id"]]
 
 
-def test_alert_lifecycle_and_grouped_receipts(store):
+def test_alert_lifecycle_and_grouped_receipts(alert_store):
+    store = alert_store
     token = confirm(store)
     save(store)
     assert plan(store, TODAY, 7) == [Lookup(DAY, "cinemark", "North", "test")]
@@ -125,7 +116,8 @@ def test_alert_lifecycle_and_grouped_receipts(store):
     assert plan(store, TODAY, 7) == []
 
 
-def test_competing_senders_share_one_receipt(store):
+def test_competing_senders_share_one_receipt(alert_store):
+    store = alert_store
     confirm(store)
     save(store)
     save(store, "18:00")
@@ -298,26 +290,106 @@ def test_failed_confirmation_can_retry(alert_store):
     assert alert_store.confirmed_alerts() == [WATCH]
 
 
-@pytest.mark.skipif(not EMULATOR, reason="Firestore recovers expired signups on demand")
-def test_expired_firestore_signup_can_be_replaced():
-    from suscine.firestore import emulator_client
-    from suscine.firestore_subscriptions import FirestoreSubscriptions
+def test_expired_firestore_signup_can_be_replaced(firestore_store):
+    store = firestore_store
+    mail = Mock()
+    original = store.change_alert("POST", "", WATCH, mail)
+    challenge = mail.send.call_args.args[2].split("&confirmar=")[1].split()[0]
+    with patch("suscine.subscriptions.datetime") as clock:
+        clock.now.return_value = datetime.now(UTC) + timedelta(hours=25)
+        replacement = confirm(store)
+        assert replacement != original["token"]
+        assert store.change_alert("GET", original["token"], None) is None
+        assert store.change_alert("CONFIRM", challenge, None) is None
+        clock.now.return_value += timedelta(days=2)
+        with pytest.raises(DuplicateAlert):
+            store.change_alert("POST", "", WATCH, mail)
+    assert store.confirmed_alerts() == [WATCH]
 
-    client = emulator_client()
-    try:
-        store = FirestoreSubscriptions(client, uuid4().hex)
+
+def test_overlapping_alerts_share_receipts_per_recipient(alert_store):
+    store = alert_store
+    confirm(store)
+    for changes in [{"cinemas": ["North"]}, {"email": "another@example.cl"}]:
         mail = Mock()
-        original = store.change_alert("POST", "", WATCH, mail)
+        store.change_alert("POST", "", WATCH.model_copy(update=changes), mail)
         challenge = mail.send.call_args.args[2].split("&confirmar=")[1].split()[0]
-        with patch("suscine.subscriptions.datetime") as clock:
-            clock.now.return_value = datetime.now(UTC) + timedelta(hours=25)
-            replacement = confirm(store)
-            assert replacement != original["token"]
-            assert store.change_alert("GET", original["token"], None) is None
-            assert store.change_alert("CONFIRM", challenge, None) is None
-            clock.now.return_value += timedelta(days=2)
-            with pytest.raises(DuplicateAlert):
-                store.change_alert("POST", "", WATCH, mail)
-        assert store.confirmed_alerts() == [WATCH]
-    finally:
-        client.close()
+        assert store.change_alert("CONFIRM", challenge, None)
+    save(store)
+    save(store, "18:00", "20:00")
+    assert notify(store, 8000) == 2
+    mail = Mock()
+    assert notify(store, 8000, mail) == 2
+    assert sorted(call.args[0] for call in mail.send.call_args_list) == [
+        "another@example.cl",
+        WATCH.email,
+    ]
+    assert notify(store, 8000, mail) == 0
+
+
+def test_crash_leaves_temporary_claim_and_preview_is_read_only(firestore_store):
+    store = firestore_store
+    confirm(store)
+    save(store)
+    save(store, "18:00")
+    assert notify(store, 8000) == 1
+    assert not list(store.receipts.stream())
+    mail = Mock()
+    mail.send.side_effect = SystemExit()
+    with pytest.raises(SystemExit):
+        notify(store, 8000, mail)
+    mail.send.side_effect = None
+    assert notify(store, 8000, mail) == 0
+    with patch(
+        "suscine.firestore_delivery.now_utc", return_value=datetime.now(UTC) + timedelta(minutes=6)
+    ):
+        assert notify(store, 8000, mail) == 1
+    assert notify(store, 8000, mail) == 0
+
+
+@pytest.mark.parametrize("change", ["cancel", "edit", "remove_time"])
+def test_claim_rechecks_snapshot(firestore_store, change):
+    store = firestore_store
+    token = confirm(store)
+    save(store)
+    (event,) = save(store, "18:00")["events"]
+    with store.deliveries(preview=False) as ledger, ledger.alert(digest(token)):
+        if change == "cancel":
+            store.change_alert("DELETE", token, None)
+        elif change == "edit":
+            store.change_alert("PUT", token, WATCH.model_copy(update={"cinemas": ["South"]}))
+        else:
+            save(store)
+        assert not ledger.claim(digest(WATCH.email), [event["event_id"]])
+    assert not list(store.receipts.stream())
+
+
+def test_expired_sender_cannot_overwrite_new_receipt(firestore_store):
+    store = firestore_store
+    key = digest(confirm(store))
+    save(store)
+    events = [event["event_id"] for event in save(store, "18:00")["events"]]
+    recipient = digest(WATCH.email)
+    with store.deliveries(preview=False) as ledger, ledger.alert(key):
+        assert ledger.claim(recipient, events) == set(events)
+        later = datetime.now(UTC) + timedelta(minutes=6)
+        with patch("suscine.firestore_delivery.now_utc", return_value=later):
+            assert notify(store, 8000, Mock()) == 1
+        with pytest.raises(OSError, match="claim lost"):
+            ledger.record(key, recipient, events, digest("expired"))
+    assert notify(store, 8000) == 0
+
+
+def test_receipt_failure_does_not_immediately_resend(firestore_store):
+    store = firestore_store
+    confirm(store)
+    save(store)
+    save(store, "18:00")
+    mail = Mock()
+    with (
+        patch("suscine.firestore_delivery.FirestoreDeliveries._finish", side_effect=OSError),
+        pytest.raises(OSError),
+    ):
+        notify(store, 8000, mail)
+    assert notify(store, 8000, mail) == 0
+    mail.send.assert_called_once()
