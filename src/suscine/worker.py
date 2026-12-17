@@ -2,7 +2,6 @@
 
 import argparse
 import json
-import sqlite3
 import time
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
@@ -24,12 +23,11 @@ from suscine.limits import (
     BudgetExceeded,
     ChainState,
     RequestBudget,
-    WorkerState,
 )
 from suscine.mail import Mail
 from suscine.notify import notify
-from suscine.storage import DEFAULT_DB, monitored_venues, save_capture
-from suscine.subscriptions import confirmed_alerts
+from suscine.repository import Repository, repository_for
+from suscine.storage import DEFAULT_DB
 
 
 @dataclass(frozen=True, order=True)
@@ -49,11 +47,12 @@ def log(message: str) -> None:
     print(datetime.now(SANTIAGO).isoformat(timespec="seconds"), message, flush=True)
 
 
-def plan(database: Path, today: date, days: int) -> list[Lookup]:
-    watches = confirmed_alerts(database.with_suffix(".subscriptions.db"))
+def plan(database: Path | Repository, today: date, days: int) -> list[Lookup]:
+    store = repository_for(database)
+    watches = store.confirmed_alerts()
     known = {"cinemark": set(), "cinepolis": set()}
-    if database.exists() and any(w.cinemas == [""] for w in watches):
-        known = monitored_venues(database)
+    if any(w.cinemas == [""] for w in watches):
+        known = store.monitored_venues()
 
     jobs = set()
     for watch in watches:
@@ -72,7 +71,7 @@ def plan(database: Path, today: date, days: int) -> list[Lookup]:
     return sorted(jobs)
 
 
-def check(database: Path, job: Lookup, result: dict) -> dict:
+def check(database: Path | Repository, job: Lookup, result: dict) -> dict:
     if job.chain == "cinepolis":
         capture = CinepolisCapture.model_validate_json(json.dumps(result), strict=True).as_capture()
     else:
@@ -82,7 +81,7 @@ def check(database: Path, job: Lookup, result: dict) -> dict:
         job.slug and set(movies) != {f"https://www.cinemark.cl/pelicula/{job.slug}"}
     ):
         raise ValueError("Unexpected capture scope")
-    return save_capture(database, *capture)
+    return repository_for(database).save_capture(*capture)
 
 
 def batches(jobs: list[Lookup], state: ChainState):
@@ -97,11 +96,16 @@ def batches(jobs: list[Lookup], state: ChainState):
 
 
 def cycle(
-    database: Path, days: int, port: int, mail: Mail | None, max_requests: int = DEFAULT_REQUESTS
+    database: Path | Repository,
+    days: int,
+    port: int,
+    mail: Mail | None,
+    max_requests: int = DEFAULT_REQUESTS,
 ) -> bool:
-    jobs = plan(database, datetime.now(SANTIAGO).date(), days)
+    store = repository_for(database)
+    jobs = plan(store, datetime.now(SANTIAGO).date(), days)
     log(f"lookups={len(jobs)} delivery={'send' if mail else 'preview'}")
-    state = WorkerState.load(database)
+    state = store.load_worker_state()
     verified = set()
     attempted = failed = added = 0
 
@@ -145,7 +149,7 @@ def cycle(
                             log(f"chain={chain} day={job.day} result=unlisted")
                             continue
                         budget.check()
-                        changes = check(database, job, result)
+                        changes = check(store, job, result)
                         for url in changes["baseline"] + changes["compared"]:
                             verified.add((url, job.cinema, job.day.isoformat()))
                         added += len(changes["events"])
@@ -153,7 +157,7 @@ def cycle(
                             failed += 1
                             log(f"chain={chain} day={job.day} result=unverified")
                 budget.check()
-            except (ValueError, OSError, sqlite3.Error) as exc:
+            except (ValueError, OSError) as exc:
                 error = budget.error or exc
                 if isinstance(exc, AccessBlocked) and not isinstance(error, AccessBlocked):
                     error = exc
@@ -177,11 +181,11 @@ def cycle(
         else:
             policy.strikes = 0
             policy.retry_at = None
-        state.save(database)
+        store.save_worker_state(state)
         log(f"chain={chain} requests={budget.used} limit={budget.limit}")
 
     log(f"attempted={attempted} failed={failed} deferred={len(jobs) - attempted} events={added}")
-    count = notify(database, port, mail, verified=verified) if verified else 0
+    count = notify(store, port, mail, verified=verified) if verified else 0
     log(f"{'sent' if mail else 'would_send'}={count}")
     return failed == 0 and attempted == len(jobs)
 
@@ -226,10 +230,11 @@ def main(argv: list[str]) -> int:
     if args.plan and args.send:
         parser.error("--plan cannot be combined with --send")
     database = args.db.resolve()
+    store = repository_for(database)
     try:
         if args.plan:
-            jobs = plan(database, datetime.now(SANTIAGO).date(), args.days)
-            for chain, policy in WorkerState.load(database):
+            jobs = plan(store, datetime.now(SANTIAGO).date(), args.days)
+            for chain, policy in store.load_worker_state():
                 reason = policy.reason(datetime.now(UTC)) or "ready"
                 log(f"chain={chain} status={reason} request_limit={args.max_requests}")
             for job in jobs:
@@ -245,18 +250,18 @@ def main(argv: list[str]) -> int:
                 log("worker=already_running")
                 return 1
             if args.resume:
-                state = WorkerState.load(database)
+                state = store.load_worker_state()
                 policy = getattr(state, args.resume)
                 if policy.suspended:
                     policy.suspended = False
-                    state.save(database)
+                    store.save_worker_state(state)
                 log(f"chain={args.resume} status={policy.reason(datetime.now(UTC)) or 'ready'}")
                 return 0
             while True:
                 started = time.monotonic()
                 try:
-                    success = cycle(database, args.days, args.port, mail, args.max_requests)
-                except (ValueError, OSError, sqlite3.Error) as exc:
+                    success = cycle(store, args.days, args.port, mail, args.max_requests)
+                except (ValueError, OSError) as exc:
                     log(f"cycle=failed error={type(exc).__name__}")
                     success = False
                 result = "ok" if success else "incomplete"
@@ -268,6 +273,6 @@ def main(argv: list[str]) -> int:
     except KeyboardInterrupt:
         log("worker=stopped")
         return 0
-    except (ValueError, OSError, sqlite3.Error) as exc:
+    except (ValueError, OSError) as exc:
         log(f"worker=failed error={type(exc).__name__}")
         return 1
