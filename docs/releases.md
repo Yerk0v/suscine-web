@@ -6,26 +6,26 @@ local checks, identity and repository safety.
 
 ## First release
 
-The local MVP is the candidate for `v0.1.0`. Its version is already in
-[pyproject.toml](../pyproject.toml). The bootstrap PR goes to `main`.
-After the owner merges it, verify CI on the exact merge commit. Publish
-the release from that commit and create `develop` at the same commit.
-Until `develop` exists, use `main` for bootstrap PRs.
+[v0.1.0](https://github.com/Yerk0v/suscine-web/releases/tag/v0.1.0)
+is the first local MVP. The three long-lived branches started this
+workflow at the same reviewed commit, `34fec6d`.
 
 ## Normal workflow
 
 | Work | Branch from | PR target |
 | --- | --- | --- |
 | Feature, fix, CI or docs | `develop` | `develop` |
-| Release preparation | `develop` | `main` from temporary `release/X.Y.Z` |
-| Release candidate fixes | `release/X.Y.Z` | `release/X.Y.Z` |
+| Version and release notes | `develop` | `develop` |
+| Freeze a candidate | `develop` | `release` |
+| Candidate fixes | `release` | `release` |
+| Promote the reviewed candidate | `release` | `main` |
 | Urgent production fix | `main` | `main` from `hotfix/*` |
-| Synchronize after release or hotfix | `main` | `develop` |
 
 Use short-lived topic branches. Squashing an individual feature PR is fine.
-Prefer merge commits for releases and synchronization to retain shared
-history. If a release needs corrections, send small PRs to its release
-branch. Keep unrelated work on `develop`.
+Use merge commits for promotions and synchronization to preserve shared
+history. Keep unrelated changes on `develop` while a candidate is being
+tested. The shared `release` branch holds one candidate at a time. Git
+cannot also use `release/X.Y.Z` under that name. Tags identify versions.
 
 ### Version policy
 
@@ -50,12 +50,14 @@ migration obligations. Document compatibility and rollback for changes.
 1. Review the diff since the preceding tag. Update the package version,
    run `uv lock` when changing it and prepare [release notes](../CHANGELOG.md).
    Record migration steps, limitations and rollback instructions.
-2. Run the checks below. Review the PR and let the owner merge to `main`.
+2. Run the checks below. Let the owner merge the candidate
+   into `release`, verify CI there and review the promotion PR to `main`.
 3. Verify the exact merged commit passed CI. Create an annotated tag on
    that commit. Verify the tag workflow passes, then publish the GitHub
    release using the reviewed notes. Publishing requires owner authorization.
-4. Open a synchronization PR from `main` to `develop` after each release or
-   hotfix. For the first release, initialize `develop` instead.
+4. After promotion or a hotfix, synchronize `main` into `release`, then
+   `release` into `develop` through PRs when there are differences. If a
+   hotfix lands during testing, repeat verification on the updated candidate.
 5. If a released fix is needed, ship a new patch. For future cloud
    deployments, restore the prior compatible image digest while preparing
    the fix. Review [operations](operations.md) before changing stored data.
@@ -78,13 +80,13 @@ docker run --rm --init --network none -i --entrypoint python suscine:ci - < test
 ```
 
 [CI](../.github/workflows/ci.yml) checks PRs to `main`, `develop` and
-`release/**`, pushes to both long-lived branches and `v*` tags. It uses
+`release`, pushes to all three long-lived branches and `v*` tags. It uses
 read-only repository access. The tag check compares the tag to the declared
 package version. The image test starts a temporary viewer and checks health,
 readiness, an empty catalog and the home page. It uses no host mounts.
 CI does not create tags, publish releases or deploy infrastructure.
 After the first green run, the owner can require the `checks` status
-on both long-lived branches. Keep the owner able to merge reviewed PRs.
+on all three long-lived branches. Keep the owner able to merge reviewed PRs.
 
 ## Proposed milestones
 
