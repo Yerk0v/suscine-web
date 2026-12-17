@@ -102,8 +102,8 @@ uv run suscine worker --port 8080 --send  # check now, then hourly, and email ma
 ```
 
 Leave the worker running while you want alerts. Press Ctrl+C to stop.
-The [worker guide](docs/reference.md#local-worker) explains which cinemas
-and dates it checks and how to change the interval.
+Use `worker --plan` to check each chain’s status. The [worker guide](docs/reference.md#local-worker)
+explains date coverage, request limits and how to resume a suspended chain.
 
 To run Cinépolis without opening windows on your desktop, use the
 [Docker worker](docs/reference.md#docker-worker). It runs Chromium on a

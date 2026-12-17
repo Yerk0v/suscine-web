@@ -10,6 +10,7 @@ from urllib.parse import parse_qs, urlsplit
 from playwright.sync_api import Error, Page, TimeoutError, sync_playwright
 
 from suscine.browser import MONTHS, SANTIAGO, DateUnavailable, launch_browser, open_public_page
+from suscine.limits import RequestBudget
 
 HOME = "https://cinepolis.com/cl"
 DATES = ".mf-schedules-date-item"
@@ -202,12 +203,20 @@ class ScheduleTimeout(ValueError):
 
 
 @contextmanager
-def cinema_session(cinema: str) -> Iterator[Callable[[date | None], dict]]:
+def cinema_session(
+    cinema: str, *, budget: RequestBudget | None = None
+) -> Iterator[Callable[[date | None], dict]]:
     """Select a venue once and keep its page open across date checks."""
     try:
         with sync_playwright() as playwright:
             with launch_browser(playwright, headless=False) as browser:
-                page = browser.new_page(locale="es-CL", timezone_id=SANTIAGO.key)
+                page = browser.new_page(
+                    locale="es-CL",
+                    timezone_id=SANTIAGO.key,
+                    service_workers="block" if budget else "allow",
+                )
+                if budget:
+                    budget.attach(page, "cinepolis.com")
                 page.set_default_timeout(12000)
                 source = select_cinema(page, cinema)
                 yield partial(read_day, page, cinema, source)

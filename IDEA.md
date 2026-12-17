@@ -39,7 +39,8 @@ comparisons. A movie omitted by the picker or a batch limit has no observation.
 
 The [worker](docs/reference.md#local-worker) groups confirmed subscriptions
 and checks each distinct scope once. It waits an hour between cycles by
-default and defers a blocked chain until the next cycle.
+default. Each chain has a request budget, increasing waits after rate limits
+and a persistent suspension after access denial.
 
 Keep the current capture in memory. Between runs, retain the latest confirmed
 screening keys and observation time per scope, plus pending and delivered

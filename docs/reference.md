@@ -265,14 +265,41 @@ If the cinema shows an empty listing without date tabs, the worker logs
 `EmptyListing` and defers the remaining dates for that cinema. It preserves
 the previous schedules and retries on the next cycle.
 Overlapping watches share the same lookup. Checks run one at a time with
-a ten-second pause between them. An HTTP 403, 429 or access challenge during
-navigation defers the rest of that chain until the next cycle.
+a ten-second pause between them.
+
+#### Traffic limits
+
+Each chain gets a separate budget of 1,000 Playwright-routed browser requests
+per cycle. This counts page assets and third-party requests. Redirect hops
+may share a route. Routing disables the browser HTTP cache, so compare
+`requests` in the logs before adjusting the limit. This is a local default,
+not a rate published by either cinema. For a smaller one-time check use
+`uv run suscine worker --once --max-requests 500`. An interrupted check
+cannot replace a saved schedule. The next cycle prioritizes deferred work.
+
+- HTTP 429 stops the chain for at least 1 hour, then 2, 4, 8, 16 and 24 hours
+  on repeated limits. A longer valid `Retry-After` takes precedence.
+- HTTP 403 or a detected navigation challenge suspends that chain until
+  you explicitly resume it. The worker also checks 403 and 429 responses
+  from the cinema domain and its subdomains while the page is open.
+- The other chain keeps its own budget. `worker --plan` shows both states
+  without collecting. It lists all desired lookups, including deferred ones.
+
+The worker stores its progress beside the database in `*.worker.json`.
+Keep the same directory mounted across restarts. After resolving an access
+restriction, stop the worker, run `uv run suscine worker --resume cinemark`
+(or `cinepolis`) with the same database, then check `worker --plan`.
+For Compose use `docker compose stop worker` followed by
+`docker compose run --rm worker worker --resume cinemark`.
+Resume exits without opening a browser or sending email and preserves any
+active 429 wait. These limits apply to the worker only. Avoid running
+manual collectors while access is restricted.
 
 A failed lookup preserves the previous schedule. Only movies verified
 during this cycle qualify for delivery. The next cycle retries failed
 checks and pending messages while they remain relevant. A one-time run
-returns exit code 1 on a collection or delivery error. Inspect the plan
-and rerun the matching collector manually for more detail.
+returns exit code 1 for an incomplete cycle, including deferred checks.
+Inspect the plan and worker logs for details.
 
 ### Docker Compose
 
