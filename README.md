@@ -6,6 +6,8 @@ you want. No account required.
 
 Suscine runs locally. You decide when to check schedules and send alerts.
 
+[Architecture and cloud plan](docs/architecture.md) · [Branches and releases](docs/releases.md) · [Changelog](CHANGELOG.md)
+
 ![Suscine’s desktop catalog with movie search, chain filters and four illustrated demo posters](docs/images/catalog.jpg)
 
 ## Try the demo

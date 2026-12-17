@@ -535,9 +535,10 @@ uv run ruff check .
 uv run ruff format --check .
 ```
 
-With Google Chrome installed, run `uv run pytest -q tests/viewer_chrome.py`
-for the frontend regression tests. The tests start an isolated local server
-with temporary subscription storage and use a synthetic schedule feed.
+With Google Chrome installed, run `uv run pytest -q tests/*chrome.py`
+for all browser regressions, including the viewer, both collectors and
+traffic limits. See [Reproduce CI](releases.md#reproduce-ci) for the
+container checks.
 
 ## Compare browser exports offline
 
