@@ -109,7 +109,7 @@ The [tests](../tests/test_repository.py) exercise replay, cache revisions,
 worker state, private links, failure recovery and concurrent senders.
 SQLite remains the default for every CLI command.
 The local CLI process lock and SQLite cleanup command remain local concerns.
-A distributed worker still needs a durable lease for collection.
+The emulator exercises distributed collection using a Firestore lease.
 
 #### Local Firestore tests
 
@@ -143,8 +143,25 @@ the pending alert once its challenge expires. Replacement revokes both old
 links. Active alerts and unexpired challenges keep duplicate protection.
 
 The tests use simulated mail and a fictional catalog for the HTTP routes.
-Worker state still uses local files. The emulator does not measure production
-latency or read costs.
+The emulator does not measure production latency or read costs.
+
+#### Firestore worker cycles
+
+Each emulator cycle tries to acquire a five-minute [lease](../src/suscine/firestore_worker.py)
+in the shared worker state document. Firestore transaction read times provide
+the clock. A second cycle exits before planning or opening a browser while
+the first lease is active. The owner renews before opening each browser
+session, before each date lookup and when saving chain policies.
+
+After each chain, the worker saves suspensions, rate-limit strikes, retry
+deadlines and the next lookup after budget exhaustion. Request counts reset
+each cycle. Normal exit releases the lease. A crashed worker leaves it to
+expire. A replacement resumes from the last saved chain state.
+
+A stalled browser request can outlast the lease. The worker checks ownership
+inside capture, state and delivery claim transactions, so an old worker cannot
+commit those changes or unlock a replacement. It cannot recall requests or
+mail already in flight. Tests simulate both chains and never visit cinema sites.
 
 #### Firestore delivery and recovery
 

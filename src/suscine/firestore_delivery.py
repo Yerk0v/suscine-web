@@ -1,6 +1,7 @@
 """Firestore delivery claims for the local emulator."""
 
 from contextlib import contextmanager
+from copy import copy
 from datetime import datetime, timedelta
 from uuid import uuid4
 
@@ -9,6 +10,8 @@ from google.cloud.firestore_v1.base_query import FieldFilter
 
 from suscine.firestore import FirestoreSchedules, storage_errors
 from suscine.firestore_subscriptions import FirestoreSubscriptions
+from suscine.firestore_worker import WorkerLease
+from suscine.limits import WorkerState, WorkerUnavailable
 from suscine.subscriptions import Subscription, digest, now_utc
 
 CLAIM_DURATION = timedelta(minutes=5)
@@ -19,8 +22,42 @@ class FirestoreStore(FirestoreSchedules):
 
     def __init__(self, client: firestore.Client, namespace: str):
         super().__init__(client, namespace)
+        self.namespace = namespace
         self.alerts = FirestoreSubscriptions(client, namespace)
         self.receipts = client.collection("runs").document(namespace).collection("deliveries")
+
+    @contextmanager
+    def worker_session(self):
+        # Keep ownership local to this cycle even when callers share one store.
+        worker = copy(self)
+        worker.lease = WorkerLease(self.client, self.namespace)
+        with storage_errors():
+            if not worker.lease.acquire():
+                yield None
+                return
+            try:
+                yield worker
+            finally:
+                worker.lease.release()
+
+    @storage_errors()
+    def load_worker_state(self) -> WorkerState:
+        return WorkerLease(self.client, self.namespace).load()
+
+    def renew_worker_lease(self) -> None:
+        self._renew(None)
+
+    def save_worker_state(self, state: WorkerState) -> None:
+        self._renew(state)
+
+    def _renew(self, state):
+        if not self.lease:
+            raise WorkerUnavailable("Worker session required")
+        try:
+            with storage_errors():
+                self.lease.renew(state)
+        except OSError as exc:
+            raise WorkerUnavailable("Cannot renew collection lease") from exc
 
     def change_alert(self, method, token, watch, mail=None, port=8000, poster=None):
         return self.alerts.change_alert(method, token, watch, mail, port, poster)
@@ -76,6 +113,8 @@ class FirestoreDeliveries:
         @firestore.transactional
         def reserve(tx):
             # An edit, cancellation or schedule refresh invalidates the earlier match.
+            if self.store.lease:
+                self.store.lease.check(tx)
             current = self.snapshot.reference.get(transaction=tx)
             catalog = self.store.catalog.get(transaction=tx)
             if (

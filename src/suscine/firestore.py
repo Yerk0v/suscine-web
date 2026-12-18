@@ -13,6 +13,7 @@ from google.auth.credentials import AnonymousCredentials
 from google.cloud import firestore
 
 from suscine.diff import venue_key
+from suscine.firestore_worker import WorkerLease
 from suscine.storage import prepare_capture, schedule_record
 
 
@@ -34,6 +35,7 @@ def storage_errors():
 class FirestoreSchedules:
     def __init__(self, client: firestore.Client, namespace: str):
         self.client = client
+        self.lease: WorkerLease | None = None
         root = client.collection("runs").document(namespace)
         self.schedules = root.collection("schedules")
         self.additions = root.collection("events")
@@ -62,6 +64,8 @@ class FirestoreSchedules:
 
         @firestore.transactional
         def commit(transaction):
+            if self.lease:
+                self.lease.check(transaction)
             stored = {}
             if refs:
                 for snapshot in transaction.get_all(list(refs.values())):

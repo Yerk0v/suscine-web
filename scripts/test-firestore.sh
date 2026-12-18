@@ -10,7 +10,7 @@ FIRESTORE_EMULATOR_HOST=$(docker port "$container" 8081/tcp)
 export FIRESTORE_EMULATOR_HOST
 for attempt in {1..60}; do
   if curl --noproxy '*' -fs --max-time 2 "http://$FIRESTORE_EMULATOR_HOST/v1/projects/demo-suscine/databases/(default)/documents/schedules" >/dev/null; then
-    SUSCINE_TEST_FIRESTORE=1 uv run --locked --extra firestore pytest -q tests/test_repository.py tests/test_email_limits.py
+    SUSCINE_TEST_FIRESTORE=1 uv run --locked --extra firestore pytest -q tests/test_repository.py tests/test_email_limits.py tests/test_worker.py
     exit 0
   fi
   sleep 1

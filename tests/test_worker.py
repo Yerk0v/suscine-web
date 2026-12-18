@@ -1,6 +1,8 @@
 import sys
-from contextlib import nullcontext
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, nullcontext
 from datetime import UTC, datetime, timedelta
+from threading import Barrier
 from unittest.mock import ANY, Mock
 
 import pytest
@@ -8,6 +10,7 @@ import pytest
 from suscine import cli, worker
 from suscine.browser import SANTIAGO, AccessBlocked, open_public_page
 from suscine.local import LocalRepository
+from suscine.repository import repository_for
 from suscine.storage import read_schedules
 from suscine.subscriptions import Subscription, change_alert
 from suscine.worker import Lookup
@@ -29,7 +32,7 @@ def db(tmp_path, monkeypatch):
 
 
 def subscribe(db, *, confirmed=True, **fields):
-    path = db.with_suffix(".subscriptions.db")
+    store = repository_for(db)
     values = dict(
         email="demo@example.com",
         chain="cinepolis",
@@ -44,10 +47,10 @@ def subscribe(db, *, confirmed=True, **fields):
     values["from"] = str(DAY)
     watch = Subscription.model_validate(values | fields)
     mail = Mock()
-    result = change_alert(path, "POST", "", watch, mail)
+    result = store.change_alert("POST", "", watch, mail)
     if confirmed:
         challenge = mail.send.call_args.args[2].split("&confirmar=")[1].split()[0]
-        assert change_alert(path, "CONFIRM", challenge, None)
+        assert store.change_alert("CONFIRM", challenge, None)
     return result["token"]
 
 
@@ -364,3 +367,140 @@ def test_invalid_worker_state_prevents_collection(db):
     subscribe(db)
     db.with_suffix(".worker.json").write_text("{")
     assert worker.main(["--db", str(db), "--once"]) == 1
+
+
+def test_worker_restart_preserves_both_chain_policies(firestore_store, db, monkeypatch):
+    from suscine.limits import RateLimited
+
+    store = firestore_store
+    subscribe(store, chain="cinemark", url=CINEMARK)
+    subscribe(store)
+    blocked = Mock(side_effect=AccessBlocked())
+    limited = Mock(side_effect=RateLimited(retry_after="10800"))
+    monkeypatch.setattr(worker, "movie_session", blocked)
+    monkeypatch.setattr(worker, "cinema_session", limited)
+    assert not worker.cycle(store, 7, 8000, None)
+    restarted = type(store)(store.client, store.namespace)
+    state = restarted.load_worker_state()
+    assert state.cinemark.suspended
+    assert state.cinepolis.strikes == 1
+    assert state.cinepolis.retry_at > datetime.now(UTC) + timedelta(hours=2)
+    assert not worker.cycle(restarted, 7, 8000, None)
+    blocked.assert_called_once()
+    limited.assert_called_once()
+
+
+def test_worker_rotates_and_delivers_after_restart(firestore_store, db, monkeypatch):
+    store = firestore_store
+    subscribe(store, cinemas=["North", "South"])
+    visits = []
+    times = ["12:00"]
+
+    def session(cinema, *, budget):
+        visits.append(cinema)
+        budget.used += 1
+        return nullcontext(lambda day: capture(cinema, day, *times))
+
+    monkeypatch.setattr(worker, "cinema_session", session)
+    mail = Mock()
+    assert not worker.cycle(store, 7, 8000, mail, max_requests=1)
+    assert store.load_worker_state().cinepolis.next_lookup == ("South", "", str(DAY))
+    restarted = type(store)(store.client, store.namespace)
+    assert not worker.cycle(restarted, 7, 8000, mail, max_requests=1)
+    mail.send.assert_not_called()
+    times.append("18:00")
+    assert worker.cycle(restarted, 7, 8000, mail)
+    assert visits == ["North", "South", "North", "South"]
+    assert store.load_worker_state().cinepolis.next_lookup is None
+    mail.send.assert_called_once()
+    assert worker.cycle(store, 7, 8000, mail)
+    mail.send.assert_called_once()
+
+
+def test_competing_cycle_skips_collection(firestore_store, db, capsys):
+    store = firestore_store
+    subscribe(store)
+    with store.worker_session() as active:
+        assert active
+        assert not worker.cycle(store, 7, 8000, None)
+        assert "worker=already_running" in capsys.readouterr().out
+        active.renew_worker_lease()
+    with store.worker_session() as replacement:
+        assert replacement
+
+
+def test_expired_worker_cannot_commit_or_unlock_successor(firestore_store, monkeypatch):
+    from suscine import firestore_worker
+    from suscine.limits import WorkerState, WorkerUnavailable
+    from suscine.subscriptions import digest
+
+    store = firestore_store
+    with ExitStack() as old_session, ExitStack() as replacement:
+        with monkeypatch.context() as clock:
+            clock.setattr(firestore_worker, "LEASE_DURATION", timedelta(0))
+            old = old_session.enter_context(store.worker_session())
+        current = replacement.enter_context(store.worker_session())
+        assert current
+        state = WorkerState()
+        state.cinemark.suspended = True
+        current.save_worker_state(state)
+        with pytest.raises(WorkerUnavailable):
+            old.renew_worker_lease()
+        with pytest.raises(WorkerUnavailable):
+            old.save_worker_state(WorkerState())
+        with pytest.raises(WorkerUnavailable):
+            worker.check(old, Lookup(DAY, "cinepolis", "North"), capture("North", DAY, "12:00"))
+        token = subscribe(store)
+        with old.deliveries(preview=False) as ledger, ledger.alert(digest(token)):
+            with pytest.raises(WorkerUnavailable):
+                ledger.claim(digest("demo@example.com"), ["fictional-event"])
+        old_session.close()
+        current.renew_worker_lease()
+    assert store.load_worker_state().cinemark.suspended
+    assert not store.has_schedules()
+
+
+def test_worker_exception_releases_lease(firestore_store):
+    with pytest.raises(RuntimeError), firestore_store.worker_session():
+        raise RuntimeError("Interrupted cycle")
+    with firestore_store.worker_session() as worker_store:
+        assert worker_store
+
+
+def test_simultaneous_workers_have_one_owner(firestore_store):
+    barrier = Barrier(2, timeout=20)
+
+    def attempt(_):
+        barrier.wait()
+        with firestore_store.worker_session() as owner:
+            barrier.wait()
+            return owner is not None
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert sorted(pool.map(attempt, range(2))) == [False, True]
+
+
+def test_lost_lease_stops_next_date(firestore_store, db, monkeypatch):
+    from suscine import firestore_worker
+    from suscine.limits import WorkerUnavailable
+
+    store = firestore_store
+    subscribe(store, mode="range", to=str(DAY + timedelta(days=1)))
+    visited = []
+
+    def read(day):
+        visited.append(day)
+        return capture("North", day, "12:00")
+
+    monkeypatch.setattr(worker, "cinema_session", lambda *a, **kw: nullcontext(read))
+    original = firestore_worker.WorkerLease.renew
+
+    def renew(lease, state=None):
+        if visited:
+            raise WorkerUnavailable("Lost lease")
+        original(lease, state)
+
+    monkeypatch.setattr(firestore_worker.WorkerLease, "renew", renew)
+    with pytest.raises(WorkerUnavailable):
+        worker.cycle(store, 7, 8000, None)
+    assert visited == [DAY]
