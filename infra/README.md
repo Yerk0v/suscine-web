@@ -1,15 +1,16 @@
-# Terraform state for Suscine
+# Terraform bootstrap for Suscine
 
 Suscine still runs locally. You can develop and test the application without
-a Google Cloud account. This first infrastructure change defines one state
-bucket. It creates no application services, identities or deployment pipeline.
+a Google Cloud account. Bootstrap defines a private state bucket, service
+accounts and GitHub federation. Applying the defaults leaves GitHub access
+disabled. There is no deployment workflow yet.
 
 Terraform records the resources it manages in a state file. The two roots
 share one bucket and keep separate state paths.
 
 | Root | GCS prefix | Purpose |
 | --- | --- | --- |
-| `infra/bootstrap` | `suscine/bootstrap` | State bucket now, federation and IAM later |
+| `infra/bootstrap` | `suscine/bootstrap` | State bucket, service accounts and federation |
 | `infra/production` | `suscine/production` | Reserved for application infrastructure |
 
 The prefixes separate Terraform operations. They do not grant or restrict
@@ -30,10 +31,60 @@ with backend initialization disabled and runs plans with a
 The first run downloads the provider. No cloud login or deployment is involved.
 Commit the provider lockfile when deliberately updating dependencies.
 
+## Who can deploy?
+
+The bootstrap configuration defines four accounts in the selected project.
+
+| Account | Intended use |
+| --- | --- |
+| `suscine-deployer` | Publish an image and update the service and job |
+| `suscine-web` | Run the viewer |
+| `suscine-worker` | Run a single collection and delivery cycle |
+| `suscine-scheduler` | Trigger the worker job |
+
+Bootstrap grants none of these accounts project roles, state access or
+permissions on application resources. Add narrowly scoped grants alongside
+the resources in later changes. Keep the state bucket and identity policy
+under owner control. A future Terraform workflow needs a separate identity.
+
+### GitHub Workload Identity Federation
+
+[Google Cloud federation](https://docs.cloud.google.com/iam/docs/workload-identity-federation-with-deployment-pipelines)
+lets a job exchange a GitHub OIDC token for short-lived credentials.
+No service account key files are needed. The [provider](bootstrap/identity.tf)
+is disabled by default and the impersonation binding is absent. If enabled,
+only the deployer receives a `roles/iam.workloadIdentityUser` binding.
+The trust condition checks these [GitHub claims](https://docs.github.com/en/actions/reference/security/oidc)
+together.
+
+- Repository ID `1495682712` and owner ID `71664180` identify
+  `Yerk0v/suscine-web`. Recheck these after a rename or transfer.
+- The job must use the `production` environment on a `release` event.
+- The ref must be a numeric version tag such as `refs/tags/v0.4.0`.
+- The workflow must be `.github/workflows/deploy.yml` in this repository
+  at that same ref.
+
+The condition checks the event name and tag format. It cannot establish
+that the commit passed review. Before enabling federation, the owner should
+protect release tags, configure the GitHub `production` environment with
+required approval, and review the deployment workflow. That workflow must
+select published releases, verify the tag against reviewed `main` history
+and grant `id-token: write` only to the protected job. Current PR checks
+have read-only repository permissions.
+
+Leave `enable_github_deployments` false until those controls are in place.
+When ready, review a separate owner-run bootstrap plan with the variable
+set to true. Expect the provider to become enabled and one binding on the
+deployer. The `github_provider` and `service_accounts` outputs identify the
+provider and accounts for the workflow. Setting the variable back to false
+and applying disables the provider and removes the binding.
+
 ## First cloud setup for the owner
 
 **The following steps create billable storage when applied.** Use them once
-for an approved project with billing and Cloud Storage enabled. First check
+for an approved project with billing, Service Usage and Cloud Storage enabled.
+The owner needs permission to enable APIs and manage the bucket, service
+accounts and workload identity pool. First check
 the project, permissions and intended region. The default is
 [Santiago](https://docs.cloud.google.com/storage/docs/locations)
 (`southamerica-west1`). The bucket name is derived from the project ID.
@@ -54,10 +105,18 @@ terraform init -lockfile=readonly
 terraform plan -out=bootstrap.tfplan
 ```
 
-Review the saved plan. Expect one bucket in your project, versioning enabled,
-uniform bucket-level access, public access prevention and no deletions.
-If those details are wrong, stop and correct the configuration. When ready,
-apply the reviewed plan and verify the bucket name.
+Review the saved plan. With the defaults, expect these resources and no
+deletions.
+
+- One versioned bucket with uniform access and public access prevention.
+- Four API registrations for Resource Manager, IAM, Service Account
+  Credentials and Security Token Service. Removing these registrations
+  from Terraform leaves the APIs enabled.
+- Four service accounts, one dedicated identity pool and one disabled
+  GitHub provider. There should be no impersonation grant.
+
+If the plan differs, stop and check the project and existing resources.
+When ready, apply the reviewed plan and verify the bucket name.
 
 ```bash
 terraform apply bootstrap.tfplan
@@ -77,7 +136,7 @@ terraform plan
 ```
 
 Confirm the copy only for the intended empty destination. Expect
-`google_storage_bucket.state` and a plan with no changes. If migration fails,
+`google_storage_bucket.state`, the identity resources and a plan with no changes. If migration fails,
 preserve the local state and resolve the backend error before retrying.
 Do not recreate the bucket. Remove the saved plan after verification.
 

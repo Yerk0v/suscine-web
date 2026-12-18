@@ -273,13 +273,14 @@ flowchart LR
 
 The [Terraform setup](../infra/README.md) defines the state bucket in
 `infra/bootstrap` and reserves a separate backend for `infra/production`.
-Federation and initial IAM will follow in bootstrap. Migrate state to the private,
+Bootstrap also defines four service accounts and a disabled GitHub
+federation provider. Migrate state to the private,
 versioned bucket with [state locking](https://developer.hashicorp.com/terraform/language/backend/gcs).
 Manage application resources in `infra/production` under a separate state
 prefix. Keep privileged Terraform changes owner-reviewed. Terraform should
 manage secret containers. Add secret values outside Git and Terraform state.
 
-| Proposed identity | Access boundary |
+| Bootstrap identity | Planned resource access |
 | --- | --- |
 | `suscine-deployer` | Push images to one repository, update the service and job and act as their runtime accounts |
 | `suscine-web` | Read the catalog, manage alerts and access required confirmation secrets |
@@ -293,7 +294,9 @@ production environment. Keep identity-token permissions out of PR checks.
 Make the release workflow verify the tag belongs to reviewed `main` history,
 build once, publish by digest and wait for owner approval before rollout.
 Record previous digests for rollback. Use a separate trusted Terraform
-workflow for plans and approved changes. Only CI exists today.
+workflow for plans and approved changes. Only CI exists today. The
+[activation checklist](../infra/README.md#github-workload-identity-federation)
+covers the required GitHub protections and the owner-managed switch.
 
 ## How to validate the migration
 
