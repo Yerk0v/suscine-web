@@ -203,11 +203,16 @@ mail already in flight. Tests simulate both chains and never visit cinema sites.
 #### Firestore delivery and recovery
 
 [FirestoreStore](../src/suscine/firestore_delivery.py) combines both stores
-for emulator tests. Before a grouped message goes out, one transaction checks
-the subscription and catalog revisions and reserves each available screening
-for the recipient. Overlapping subscriptions share the same receipt key.
-An edit, cancellation or catalog change before the claim defers the match
-until the next pass. Preview reads availability without reserving anything.
+for emulator tests. Each notification pass reuses its active subscription
+query results for matching and discards each snapshot as it is processed.
+Overlapping subscriptions share a receipt key for each recipient and event.
+
+A transaction reads the matching receipts first. If every screening was
+already sent or has an unexpired claim, it stops there. Otherwise it checks
+the worker lease when present, the subscription version and the catalog
+revision before reserving available screenings. A stale match cannot send
+mail or suppress another eligible alert. Preview reads availability without
+reserving anything.
 
 SMTP runs outside the transaction. On success, the sender replaces its claims
 with receipts and saves a digest of the private link in one transaction.

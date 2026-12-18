@@ -75,11 +75,12 @@ def notify(
                     pair = (event["event_id"], recipient)
                     if pair in seen:
                         continue
-                    seen.add(pair)
                     pending.append(event)
                 if not pending:
                     continue
                 claimed = ledger.claim(recipient, [event["event_id"] for event in pending])
+                # A stale alert must not suppress another matching alert for this recipient.
+                seen.update((event_id, recipient) for event_id in claimed)
                 pending = [event for event in pending if event["event_id"] in claimed]
                 if not pending:
                     continue

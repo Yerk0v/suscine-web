@@ -241,6 +241,9 @@ def test_firestore_benchmark():
     assert report["screenings"] == 1000
     assert report["duplicate_emails"] == 0
     assert report["delivery_operations"]["writes"] > 0
+    # One receipt lookup per replayed event plus two catalog revision reads.
+    assert report["repeat_delivery_operations"]["lookups"] <= report["events"] + 2
+    assert report["delivery_operations"]["lookups"] <= 4 * report["events"] + 2
     assert report["repeat_delivery_operations"].get("writes", 0) == 0
     assert report["catalog_operations"]["query_documents"] == 100
     assert report["catalog_operations"]["lookups"] >= 2
