@@ -82,17 +82,22 @@ class FirestoreDeliveries:
         self.store = store
         self.preview = preview
         self.revision = store.catalog_revision()
+        self.snapshots = {}
 
     def confirmations(self) -> list[tuple[str, datetime]]:
         query = self.store.alerts.subscriptions.where(
             filter=FieldFilter("delivery", "==", "active")
         )
-        rows = [(doc.id, doc.get("confirmed")) for doc in query.stream()]
+        # Reuse this pass's query results for matching. Claims still validate the version.
+        self.snapshots = {doc.id: doc for doc in query.stream()}
+        rows = [(key, doc.get("confirmed")) for key, doc in self.snapshots.items()]
         return sorted(rows, key=lambda row: (row[1], row[0]))
 
     @contextmanager
     def alert(self, key: str):
-        self.snapshot = self.store.alerts.subscriptions.document(key).get()
+        self.snapshot = self.snapshots.pop(key, None)
+        if self.snapshot is None:
+            self.snapshot = self.store.alerts.subscriptions.document(key).get()
         self.owner = uuid4().hex
         self.reserved = []
         if not self.snapshot.exists or self.snapshot.get("delivery") != "active":
@@ -112,6 +117,17 @@ class FirestoreDeliveries:
 
         @firestore.transactional
         def reserve(tx):
+            rows = {doc.id: doc.to_dict() for doc in tx.get_all(list(refs.values()))}
+            now = now_utc()
+            available = set()
+            for event, ref in refs.items():
+                row = rows.get(ref.id)
+                if row and (row.get("sent") or row["expires"] > now):
+                    continue
+                available.add(event)
+            if not available:
+                return set()
+
             # An edit, cancellation or schedule refresh invalidates the earlier match.
             if self.store.lease:
                 self.store.lease.check(tx)
@@ -122,16 +138,9 @@ class FirestoreDeliveries:
                 or catalog.update_time != self.revision
             ):
                 return set()
-            rows = {doc.id: doc.to_dict() for doc in tx.get_all(list(refs.values()))}
-            now = now_utc()
-            available = set()
-            for event, ref in refs.items():
-                row = rows.get(ref.id)
-                if row and (row.get("sent") or row["expires"] > now):
-                    continue
-                available.add(event)
-                if not self.preview:
-                    tx.set(ref, {"owner": self.owner, "expires": now + CLAIM_DURATION})
+            if not self.preview:
+                for event in available:
+                    tx.set(refs[event], {"owner": self.owner, "expires": now + CLAIM_DURATION})
             return available
 
         available = reserve(self.store.client.transaction())

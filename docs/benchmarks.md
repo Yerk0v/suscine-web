@@ -130,14 +130,40 @@ and produced 10,000 simulated emails with zero duplicates on replay.
 | Catalog and refreshes | 54 | 10,000 | 0 |
 | **Total** | **180,058** | **80,000** | **140,800** |
 
-### Where to reduce reads
+### Delivery optimization follow-up
 
-- **Delivery replay** took two minutes even with no additional mail. The
-  worker queried all active alerts, schedules and events. It then looked
-  up each alert and rechecked the alert, catalog revision and receipt
-  during reservation. First try reusing the alert snapshots from the
-  initial query while preserving the transactional check before sending.
-  Measure replay again and test edits, cancellation and competing workers.
+The delivery pass now uses the active alert query for matching. It checks
+receipts first in the claim transaction. When no screening needs delivery,
+it can skip reading the alert and catalog revision again. Each eligible
+send still requires the current versions to match.
+
+| Firestore measurement | Original run | After the change |
+| --- | ---: | ---: |
+| Small replay lookups | 402 | 102 |
+| Full initial delivery lookups | 50,002 | 40,002 |
+| Full replay lookups | 40,002 | 10,002 |
+| Full replay query results | 30,000 | 30,000 |
+| Full replay writes | 0 | 0 |
+| Full replay time | 120.998 s | 43.522 s |
+| Full profile peak Python RSS | 215.0 MiB | 253.1 MiB |
+
+The full replay read 40,002 documents including query results, down from
+70,002 (about 43% fewer). Both delivery passes together saved 40,000
+lookups. Total writes across all stages remained 140,800. The small CI
+profile limits replay to one receipt lookup per event plus two catalog
+lookups. The application retains alert snapshots until processed, which
+can increase peak memory.
+
+Both backends again produced 10,000 simulated emails and zero duplicates
+with 50 viewers. The full emulator run took 315.585 s and SQLite took
+53.309 s. Timings varied even for unchanged steps. Compare operation
+counts first. The measurements do not predict production charges.
+
+### Remaining read costs
+
+- **Delivery replay** still queries all active alerts, schedules and events.
+  Measure these scans with realistic retention and a small subscriber base
+  before adding more complex query filters.
 - **Catalog refresh** queried the 10,000 schedules once. The cold request
   made four revision lookups. Each of the 50 unchanged refreshes made one.
   Five continuously open tabs refreshing every 15 seconds could still

@@ -388,3 +388,44 @@ def test_receipt_failure_does_not_immediately_resend(firestore_store):
         notify(store, 8000, mail)
     assert notify(store, 8000, mail) == 0
     mail.send.assert_called_once()
+
+
+def test_cancelled_snapshot_does_not_hide_an_overlapping_alert(firestore_store):
+    store = firestore_store
+    token = confirm(store)
+    confirmation = Mock()
+    other = WATCH.model_copy(update={"cinemas": ["North"]})
+    store.change_alert("POST", "", other, confirmation)
+    challenge = confirmation.send.call_args.args[2].split("&confirmar=")[1].split()[0]
+    assert store.change_alert("CONFIRM", challenge, None)
+    save(store)
+    save(store, "18:00")
+
+    # Cancellation happens after querying active alerts and before matching events.
+    events = store.events
+
+    def cancel_then_read():
+        assert store.change_alert("DELETE", token, None)
+        return events()
+
+    mail = Mock()
+    with patch.object(store, "events", cancel_then_read):
+        assert notify(store, 8000, mail) == 1
+    mail.send.assert_called_once()
+    alias = mail.send.call_args.args[2].split("#alerta=")[1].strip()
+    assert store.change_alert("GET", alias, None)["cinemas"] == ["North"]
+    assert notify(store, 8000) == 0
+
+
+def test_receipt_replay_with_one_new_showtime(firestore_store):
+    store = firestore_store
+    confirm(store)
+    save(store)
+    save(store, "18:00")
+    assert notify(store, 8000, Mock()) == 1
+    save(store, "18:00", "20:00")
+    mail = Mock()
+    assert notify(store, 8000, mail) == 1
+    body = mail.send.call_args.args[2]
+    assert "20:00" in body and "18:00" not in body
+    assert notify(store, 8000) == 0
