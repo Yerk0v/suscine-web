@@ -275,8 +275,9 @@ The [Terraform setup](../infra/README.md) defines the state bucket in
 `infra/bootstrap` and uses a separate state path for `infra/production`.
 The [production root](../infra/README.md#production-image-repository)
 defines one Docker repository and a repository-level grant for the deployer.
-The release workflow will publish one image and pass its digest to both
-Cloud Run entry points.
+The [release workflow](releases.md#publish-a-release-image) can publish
+one image and output its digest. Both Cloud Run entry points will use
+that digest when rollout is implemented.
 Bootstrap also defines four service accounts and a disabled GitHub
 federation provider. Migrate state to the private,
 versioned bucket with [state locking](https://developer.hashicorp.com/terraform/language/backend/gcs).
@@ -295,10 +296,9 @@ Use [Workload Identity Federation](https://docs.cloud.google.com/iam/docs/worklo
 with GitHub OIDC and short-lived service account credentials. Restrict trust
 to the numeric repository and owner IDs, reviewed release refs and the
 production environment. Keep identity-token permissions out of PR checks.
-Make the release workflow verify the tag belongs to reviewed `main` history,
-build once, publish by digest and wait for owner approval before rollout.
-Record previous digests for rollback. Use a separate trusted Terraform
-workflow for plans and approved changes. Only CI exists today. The
+The publisher checks the tag against first-parent `main` history and waits
+for owner approval before accessing the registry. Record previous digests
+for rollback. Terraform plans and applies remain owner-managed. The
 [activation checklist](../infra/README.md#github-workload-identity-federation)
 covers the required GitHub protections and the owner-managed switch.
 
