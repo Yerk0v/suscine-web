@@ -123,6 +123,7 @@ for the retention rules and the Compose database path.
 ## Learn more
 
 - [Command reference](docs/reference.md) covers SQLite, the local API, offline previews and tests.
+- [Terraform setup](infra/README.md) explains the state bucket and credential-free tests.
 - [Operations](docs/operations.md) covers health checks and the deployment checklist.
 - [Project notes](IDEA.md) explain how Suscine detects new showtimes.
 - [Legal context](LEGAL.md) covers this educational project's use of cinema data.

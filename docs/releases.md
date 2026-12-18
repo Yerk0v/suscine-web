@@ -64,9 +64,10 @@ migration obligations. Document compatibility and rollback for changes.
 
 ## Reproduce CI
 
-Use Python 3.12, uv, Google Chrome and Docker. Run from the repository root.
+Use Python 3.12, uv, Google Chrome, Docker and Terraform 1.16.1. Run from the repository root.
 
 ```bash
+scripts/test-terraform.sh
 uv sync --locked --inexact
 uv run pytest -q
 uv run ruff check .
