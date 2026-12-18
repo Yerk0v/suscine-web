@@ -271,8 +271,9 @@ flowchart LR
     Deploy --> Run[Cloud Run service and job]
 ```
 
-Use two Terraform roots. Bootstrap the state bucket, federation provider
-and initial IAM in `infra/bootstrap`. Migrate bootstrap state to the private,
+The [Terraform setup](../infra/README.md) defines the state bucket in
+`infra/bootstrap` and reserves a separate backend for `infra/production`.
+Federation and initial IAM will follow in bootstrap. Migrate state to the private,
 versioned bucket with [state locking](https://developer.hashicorp.com/terraform/language/backend/gcs).
 Manage application resources in `infra/production` under a separate state
 prefix. Keep privileged Terraform changes owner-reviewed. Terraform should

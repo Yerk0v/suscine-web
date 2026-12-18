@@ -25,3 +25,18 @@ compose.override.yaml
 
 *.worker.json
 *.worker.json.tmp
+
+# Terraform working files and local cloud credentials
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfvars
+*.tfvars.json
+*.tfbackend
+*_override.tf
+override.tf
+crash.log
+crash.*.log
+gha-creds-*.json
+/infra/**/*.json
