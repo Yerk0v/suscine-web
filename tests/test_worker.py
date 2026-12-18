@@ -543,3 +543,78 @@ def test_cinemark_alerts_share_dates_but_filter_delivery(alert_store, db, monkey
     recipient, _, body = mail.send.call_args.args
     assert recipient == "demo@example.com"
     assert "20:00" in body and "12:00" not in body
+
+
+def test_firestore_requires_explicit_target_and_worker_mode(db, monkeypatch):
+    args = ["--firestore-project", "demo-suscine"]
+    with pytest.raises(SystemExit):
+        worker.main(args)
+    with pytest.raises(SystemExit):
+        worker.main(args + ["--plan", "--db", str(db)])
+    monkeypatch.delenv("FIRESTORE_EMULATOR_HOST", raising=False)
+    assert worker.main(args + ["--plan"]) == 1
+    monkeypatch.setenv("FIRESTORE_EMULATOR_HOST", "127.0.0.1:8081")
+    assert worker.main(["--firestore-project", "real-project", "--plan"]) == 1
+    assert not db.exists()
+
+
+def test_firestore_runtime(db, firestore_store, monkeypatch, capsys):
+    import json
+    from threading import Thread
+
+    import httpx
+
+    from suscine.server import local_server
+
+    monkeypatch.chdir(db.parent)
+    args = ["--firestore-project", "demo-suscine"]
+
+    def run(*command):
+        monkeypatch.setattr(sys, "argv", ["suscine", *command, *args])
+        return cli.main()
+
+    export = db.parent / "capture.json"
+    export.write_text(json.dumps(capture("North", DAY, "12:00")))
+    assert run("store", str(export)) == 0
+
+    def inspect(store, *unused, **kwargs):
+        with local_server(store, 0, None, []) as server:
+            thread = Thread(target=server.serve_forever)
+            thread.start()
+            try:
+                url = f"http://127.0.0.1:{server.server_port}"
+                with httpx.Client(base_url=url, trust_env=False) as client:
+                    assert client.get("/readyz").status_code == 200
+                    assert client.get("/cines.json").json()["cinepolis"] == ["North"]
+                    assert "12:00" in client.get("/cartelera.json").text
+            finally:
+                server.shutdown()
+                thread.join()
+        subscribe(store, cinemas=[""])
+        with store.worker_session():
+            assert run("worker", "--resume", "cinepolis") == 1
+
+    monkeypatch.setattr("suscine.server.serve", inspect)
+    assert run("serve") == 0
+    assert run("worker", "--resume", "cinepolis") == 0
+    assert run("worker", "--plan") == 0
+    assert "lookups=1" in capsys.readouterr().out
+    collector = Mock(return_value=capture("North", DAY, "12:00", "20:00"))
+    monkeypatch.setattr(worker, "cinema_session", lambda *a, **kw: nullcontext(collector))
+    assert run("worker", "--once") == 0
+    collector.assert_called_once()
+    assert run("notify") == 0
+    assert "Would send: 1" in capsys.readouterr().out
+    assert list(db.parent.iterdir()) == [export]
+
+
+def test_cloud_client_uses_selected_project_and_closes(firestore_store, monkeypatch):
+    from google.cloud import firestore
+
+    monkeypatch.delenv("FIRESTORE_EMULATOR_HOST")
+    client = Mock()
+    monkeypatch.setattr(firestore, "Client", client)
+    monkeypatch.setattr(worker, "plan", Mock(side_effect=OSError))
+    assert worker.main(["--firestore-project", "real-project", "--plan"]) == 1
+    client.assert_called_once_with(project="real-project")
+    client.return_value.close.assert_called_once()

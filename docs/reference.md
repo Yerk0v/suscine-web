@@ -5,7 +5,7 @@
 Run commands from the repository root with Python 3.12 and uv.
 
 - **Collect** · [Cinemark](#collect-a-cinemark-schedule-for-one-date) · [Cinépolis](#cinépolis-chile-cli)
-- **Store** · [SQLite](#save-confirmed-schedules-locally) · [Compare exports](#compare-browser-exports-offline)
+- **Store** · [SQLite](#save-confirmed-schedules-locally) · [Firestore](#firestore-storage) · [Compare exports](#compare-browser-exports-offline)
 - **Run** · [Viewer](#serve-the-local-interface) · [Worker](#local-worker) · [Docker](#docker-worker) · [Gmail](#optional-gmail-delivery) · [API](#local-api)
 - **Explore** · [Offline preview](#build-a-standalone-preview) · [Notebook](#notebook) · [Tests](#tests)
 
@@ -539,6 +539,34 @@ With Google Chrome installed, run `uv run pytest -q tests/*chrome.py`
 for all browser regressions, including the viewer, both collectors and
 traffic limits. See [Reproduce CI](releases.md#reproduce-ci) for the
 container checks.
+
+## Firestore storage
+
+SQLite is the default. The Docker image includes Firestore support.
+For a local checkout use `uv run --extra firestore suscine`. Run
+`scripts/test-firestore.sh` for a disposable test with a simulated
+Cinépolis update, a real local HTTP viewer and a delivery preview.
+
+With a separate emulator already running on loopback, try the following.
+Replace the port with your emulator's port.
+
+```bash
+export FIRESTORE_EMULATOR_HOST=127.0.0.1:8081
+uv run --extra firestore suscine worker --firestore-project demo-suscine --plan
+uv run --extra firestore suscine serve --firestore-project demo-suscine
+```
+
+Use the same `--firestore-project` for `store`, `serve`, `worker` and `notify`.
+It cannot be combined with `--db`. Firestore workers accept `--plan`, `--once`
+or `--resume CHAIN`. Only SQLite supports the continuous loop.
+An empty database needs a baseline from validated captures via `store`.
+The cinema list comes from saved schedules. SQLite data is never copied
+automatically.
+
+Only `demo-suscine` accepts the emulator variable. Other project IDs select
+the real default database using Application Default Credentials and can
+incur charges. Keep the emulator variable unset for a cloud runtime.
+There is no automatic fallback to SQLite.
 
 ## Compare browser exports offline
 

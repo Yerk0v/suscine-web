@@ -1,4 +1,4 @@
-"""Experimental schedule storage for the local Firestore emulator."""
+"""Firestore schedule storage."""
 
 import hashlib
 import json
@@ -10,6 +10,7 @@ from datetime import UTC, date, datetime
 
 from google.api_core.exceptions import GoogleAPICallError, RetryError
 from google.auth.credentials import AnonymousCredentials
+from google.auth.exceptions import GoogleAuthError
 from google.cloud import firestore
 
 from suscine.diff import venue_key
@@ -28,7 +29,7 @@ def emulator_client() -> firestore.Client:
 def storage_errors():
     try:
         yield
-    except (GoogleAPICallError, RetryError) as exc:
+    except (GoogleAPICallError, RetryError, GoogleAuthError) as exc:
         raise OSError("Firestore unavailable") from exc
 
 
