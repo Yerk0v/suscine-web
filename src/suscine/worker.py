@@ -23,6 +23,7 @@ from suscine.limits import (
     BudgetExceeded,
     ChainState,
     RequestBudget,
+    WorkerUnavailable,
 )
 from suscine.mail import Mail
 from suscine.notify import notify
@@ -102,7 +103,14 @@ def cycle(
     mail: Mail | None,
     max_requests: int = DEFAULT_REQUESTS,
 ) -> bool:
-    store = repository_for(database)
+    with repository_for(database).worker_session() as store:
+        if store is None:
+            log("worker=already_running")
+            return False
+        return _collect(store, days, port, mail, max_requests)
+
+
+def _collect(store: Repository, days: int, port: int, mail: Mail | None, max_requests: int) -> bool:
     jobs = plan(store, datetime.now(SANTIAGO).date(), days)
     log(f"lookups={len(jobs)} delivery={'send' if mail else 'preview'}")
     state = store.load_worker_state()
@@ -129,6 +137,7 @@ def cycle(
                 break
             if attempted:
                 time.sleep(10)
+            store.renew_worker_lease()
             attempted += 1
             try:
                 if chain == "cinemark":
@@ -140,6 +149,7 @@ def cycle(
                         if index:
                             time.sleep(10)
                             attempted += 1
+                        store.renew_worker_lease()
                         log(f"lookup={attempted}/{len(jobs)} chain={chain} day={job.day}")
                         try:
                             result = read(job.day)
@@ -157,6 +167,8 @@ def cycle(
                             failed += 1
                             log(f"chain={chain} day={job.day} result=unverified")
                 budget.check()
+            except WorkerUnavailable:
+                raise
             except (ValueError, OSError) as exc:
                 error = budget.error or exc
                 if isinstance(exc, AccessBlocked) and not isinstance(error, AccessBlocked):
