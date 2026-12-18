@@ -10,7 +10,6 @@ import pytest
 
 from suscine.browser import SANTIAGO
 from suscine.feed import read_feed
-from suscine.local import LocalRepository
 from suscine.notify import notify
 from suscine.repository import Repository
 from suscine.server import PublicCatalog
@@ -34,11 +33,6 @@ WATCH = Subscription.model_validate(
         "format": "",
     }
 )
-
-
-@pytest.fixture
-def store(tmp_path) -> Repository:
-    return LocalRepository(tmp_path / "contract.db")
 
 
 def save(store, *hours, observed=None):
@@ -134,12 +128,13 @@ def test_competing_senders_share_one_receipt(alert_store):
     mail.send.assert_called_once()
 
 
-def test_worker_state_survives_fresh_read(store):
-    state = store.load_worker_state()
-    state.cinemark.suspended = True
-    store.save_worker_state(state)
-    state.cinemark.suspended = False
-    assert store.load_worker_state().cinemark.suspended
+def test_worker_state_survives_fresh_read(alert_store):
+    with alert_store.worker_session() as store:
+        state = store.load_worker_state()
+        state.cinemark.suspended = True
+        store.save_worker_state(state)
+        state.cinemark.suspended = False
+    assert alert_store.load_worker_state().cinemark.suspended
 
 
 def test_injected_backend_does_not_require_local_files():

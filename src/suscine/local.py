@@ -110,6 +110,14 @@ class LocalRepository:
             db.execute("PRAGMA foreign_keys=ON")
             yield LocalDeliveries(db, preview)
 
+    @contextmanager
+    def worker_session(self):
+        # The local CLI holds its file lock across all cycles and sleep intervals.
+        yield self
+
+    def renew_worker_lease(self) -> None:
+        pass
+
     def load_worker_state(self) -> WorkerState:
         return WorkerState.load(self.database)
 
