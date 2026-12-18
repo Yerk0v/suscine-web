@@ -23,6 +23,43 @@ flowchart LR
     Worker --> State[Local worker state]
 ```
 
+### What happens while the worker sleeps?
+
+The viewer stays available while the local worker sleeps. When you confirm
+an alert, the viewer saves it. Confirmation starts no browser or background
+thread. The local worker runs once at startup and then waits 60 minutes
+**after each cycle finishes** by default. A confirmation after the worker
+has built its plan normally joins the following cycle.
+
+Consider *Avengers: Doomsday* at Cinemark Mallplaza Mirador Bío Bío,
+with **Cualquiera**, **Subtitulada** and **INFINITY VISION**.
+
+1. On waking, the worker reads confirmed alerts. With none, it opens no
+   browser. It builds a fresh list in memory each cycle. There is no
+   persistent first-in, first-out queue of browser requests.
+2. **Cualquiera** covers today in Santiago and the next six days by default.
+   The worker plans seven checks for that cinema and movie. A friend who
+   wants 2D on the same dates shares those seven checks. **Todos** instead
+   expands the cinema selection to the chain's monitored venues.
+3. The worker checks dates sequentially, normally reusing one browser
+   session for that Cinemark cinema and movie. A check can involve several
+   HTTP requests. Cinépolis can return multiple movies for a cinema and date.
+4. A first successful observation for a movie, venue and date establishes
+   a baseline. If a later check finds a new subtitled INFINITY VISION
+   screening at 20:00, only the matching alert qualifies. A 2D screening
+   matches the other alert. The worker checks the stored language and
+   format labels exactly. It cannot infer a missing premium label.
+5. If a chain reaches its request budget, the worker remembers where to
+   resume. Each new plan reflects edits, cancellations and new confirmations.
+   A date that leaves the rolling window drops out of the plan.
+
+The [shared example test](../tests/test_worker.py) uses fictional schedules
+for both backends. To inspect the plan for your local database without
+scraping or sending email, run `uv run suscine worker --plan` with the
+same `--db` path as your viewer. The proposed Cloud Scheduler trigger
+will start a one-cycle job, so there is no need to keep a cloud worker
+running between checks.
+
 ### Follow one alert through the code
 
 1. The [viewer](../src/suscine/viewer.js) posts preferences to

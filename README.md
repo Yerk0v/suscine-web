@@ -94,6 +94,9 @@ uv run suscine notify --port 8080 --send
 
 ## Check automatically
 
+[See how the worker shares checks across alerts](docs/architecture.md#what-happens-while-the-worker-sleeps)
+and when a new alert starts being checked.
+
 After confirming an alert, open a second terminal in the project folder.
 Use the same database and port as the viewer.
 
