@@ -3,7 +3,8 @@
 Suscine still runs locally. You can develop and test the application without
 a Google Cloud account. Bootstrap defines a private state bucket, service
 accounts and GitHub federation. Applying the defaults leaves GitHub access
-disabled. There is no deployment workflow yet.
+disabled. The [release image workflow](../docs/releases.md#publish-a-release-image)
+also requires explicit activation. It does not deploy Cloud Run.
 
 Terraform records the resources it manages in a state file. The two roots
 share one bucket and keep separate state paths.
@@ -67,9 +68,9 @@ together.
 The condition checks the event name and tag format. It cannot establish
 that the commit passed review. Before enabling federation, the owner should
 protect release tags, configure the GitHub `production` environment with
-required approval, and review the deployment workflow. That workflow must
-select published releases, verify the tag against reviewed `main` history
-and grant `id-token: write` only to the protected job. Current PR checks
+the owner as its sole required reviewer, and review the image workflow.
+It selects published releases, verifies the tag against `main` history
+and grants `id-token: write` only to the protected job. Current PR checks
 have read-only repository permissions.
 
 Leave `enable_github_deployments` false until those controls are in place.
