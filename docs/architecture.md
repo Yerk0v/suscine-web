@@ -23,6 +23,43 @@ flowchart LR
     Worker --> State[Local worker state]
 ```
 
+### What happens while the worker sleeps?
+
+The viewer stays available while the local worker sleeps. When you confirm
+an alert, the viewer saves it. Confirmation starts no browser or background
+thread. The local worker runs once at startup and then waits 60 minutes
+**after each cycle finishes** by default. A confirmation after the worker
+has built its plan normally joins the following cycle.
+
+Consider *Avengers: Doomsday* at Cinemark Mallplaza Mirador Bío Bío,
+with **Cualquiera**, **Subtitulada** and **INFINITY VISION**.
+
+1. On waking, the worker reads confirmed alerts. With none, it opens no
+   browser. It builds a fresh list in memory each cycle. There is no
+   persistent first-in, first-out queue of browser requests.
+2. **Cualquiera** covers today in Santiago and the next six days by default.
+   The worker plans seven checks for that cinema and movie. A friend who
+   wants 2D on the same dates shares those seven checks. **Todos** instead
+   expands the cinema selection to the chain's monitored venues.
+3. The worker checks dates sequentially, normally reusing one browser
+   session for that Cinemark cinema and movie. A check can involve several
+   HTTP requests. Cinépolis can return multiple movies for a cinema and date.
+4. A first successful observation for a movie, venue and date establishes
+   a baseline. If a later check finds a new subtitled INFINITY VISION
+   screening at 20:00, only the matching alert qualifies. A 2D screening
+   matches the other alert. The worker checks the stored language and
+   format labels exactly. It cannot infer a missing premium label.
+5. If a chain reaches its request budget, the worker remembers where to
+   resume. Each new plan reflects edits, cancellations and new confirmations.
+   A date that leaves the rolling window drops out of the plan.
+
+The [shared example test](../tests/test_worker.py) uses fictional schedules
+for both backends. To inspect the plan for your local database without
+scraping or sending email, run `uv run suscine worker --plan` with the
+same `--db` path as your viewer. The proposed Cloud Scheduler trigger
+will start a one-cycle job, so there is no need to keep a cloud worker
+running between checks.
+
 ### Follow one alert through the code
 
 1. The [viewer](../src/suscine/viewer.js) posts preferences to
@@ -107,9 +144,90 @@ send leaves the alert eligible for retry. Preview mode opens read-only storage.
 Run `uv run pytest -q tests/test_repository.py` for the shared contract.
 The [tests](../tests/test_repository.py) exercise replay, cache revisions,
 worker state, private links, failure recovery and concurrent senders.
-Add the Firestore emulator as another fixture before changing the default.
+SQLite remains the default for every CLI command.
 The local CLI process lock and SQLite cleanup command remain local concerns.
-A distributed worker still needs a durable lease and delivery claims.
+The emulator exercises distributed collection using a Firestore lease.
+
+#### Local Firestore tests
+
+Run `scripts/test-firestore.sh` with Docker and uv. CI runs the same command.
+The first run downloads the pinned Google Cloud CLI emulator image and the
+optional Firestore Python dependencies. The script starts a temporary
+container on a random loopback port and stops it on exit. It uses anonymous
+credentials, the synthetic project `demo-suscine` and a separate document
+namespace for each test. No database files or account credentials are mounted.
+
+[FirestoreSchedules](../src/suscine/firestore.py) implements only the schedule
+and event portion of the contract. A transaction reads the affected schedules
+and checks existing event IDs before writing schedules, new events and the
+catalog revision together. The tests compare both backends on stale and
+concurrent captures, replay, invalid times, poster retention and repeated
+Cinépolis showtimes.
+
+[FirestoreSubscriptions](../src/suscine/firestore_subscriptions.py) stores the
+address and preferences under a digest of the management token. A separate
+digest of the address and preferences prevents concurrent duplicate signups.
+A single-use challenge expires after 24 hours. Confirmation consumes the
+challenge and activates the alert in one transaction. Cancelling an alert
+revokes its management link and any pending challenge.
+
+Confirmation emails use a shared hourly limit of five per recipient and 30
+overall. Firestore reserves a slot before sending. Sending happens outside
+the transaction so retries cannot resend mail. A reported send failure
+triggers a second transaction to remove the pending alert and release its
+slot. After a crash, a new signup with identical preferences can replace
+the pending alert once its challenge expires. Replacement revokes both old
+links. Active alerts and unexpired challenges keep duplicate protection.
+
+The tests use simulated mail and a fictional catalog for the HTTP routes.
+The emulator does not measure production latency or read costs.
+
+#### Firestore worker cycles
+
+Each emulator cycle tries to acquire a five-minute [lease](../src/suscine/firestore_worker.py)
+in the shared worker state document. Firestore transaction read times provide
+the clock. A second cycle exits before planning or opening a browser while
+the first lease is active. The owner renews before opening each browser
+session, before each date lookup and when saving chain policies.
+
+After each chain, the worker saves suspensions, rate-limit strikes, retry
+deadlines and the next lookup after budget exhaustion. Request counts reset
+each cycle. Normal exit releases the lease. A crashed worker leaves it to
+expire. A replacement resumes from the last saved chain state.
+
+A stalled browser request can outlast the lease. The worker checks ownership
+inside capture, state and delivery claim transactions, so an old worker cannot
+commit those changes or unlock a replacement. It cannot recall requests or
+mail already in flight. Tests simulate both chains and never visit cinema sites.
+
+#### Firestore delivery and recovery
+
+[FirestoreStore](../src/suscine/firestore_delivery.py) combines both stores
+for emulator tests. Each notification pass reuses its active subscription
+query results for matching and discards each snapshot as it is processed.
+Overlapping subscriptions share a receipt key for each recipient and event.
+
+A transaction reads the matching receipts first. If every screening was
+already sent or has an unexpired claim, it stops there. Otherwise it checks
+the worker lease when present, the subscription version and the catalog
+revision before reserving available screenings. A stale match cannot send
+mail or suppress another eligible alert. Preview reads availability without
+reserving anything.
+
+SMTP runs outside the transaction. On success, the sender replaces its claims
+with receipts and saves a digest of the private link in one transaction.
+The link resolves through the original subscription, so cancellation disables
+all its links. A reported send failure releases only that sender's claims.
+If a process stops, another sender can reclaim the work after five minutes.
+The previous owner cannot overwrite the replacement's receipts.
+
+SMTP and Firestore cannot commit together. A crash after SMTP acceptance
+but before recording receipts can leave a broken link and cause a duplicate
+on retry. A send that outlasts its claim can also race a retry. This is a
+local test implementation. Measure send duration and review recovery and
+retention before enabling real email with Firestore.
+
+#### Proposed cloud schema
 
 | Proposed documents | Responsibility |
 | --- | --- |

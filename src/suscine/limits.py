@@ -10,6 +10,10 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 DEFAULT_REQUESTS = 1000
 
 
+class WorkerUnavailable(OSError):
+    """Collection cannot continue without a valid worker lease."""
+
+
 class AccessBlocked(ValueError):
     """Stop polling this chain."""
 

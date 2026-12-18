@@ -35,20 +35,9 @@ def save_capture(database: Path, cinema: str, day: date, observed: datetime, mov
         stored = db.execute(
             "SELECT url, observed, movie FROM schedules WHERE cinema = ? AND day = ?", scope
         )
-        previous = {}
-        current = movies.copy()
-        for url, last_seen, payload in stored:
-            if url in movies:
-                previous[url] = json.loads(payload)
-                if stamp <= last_seen:
-                    current[url] = {}
-        result = compare_movies(cinema, day, observed, previous, current)
-        for url in result["baseline"] + result["compared"]:
-            movie = current[url]
-            payload = {key: movie.get(key) for key in ("title", "status", "screenings")}
-            if movie.get("cinema_id"):
-                payload.update(cinema_id=movie["cinema_id"], cinema=cinema)
-            payload["poster_url"] = movie_poster(movie) or previous.get(url, {}).get("poster_url")
+        stored = {url: (seen, json.loads(data)) for url, seen, data in stored if url in movies}
+        result, updates = prepare_capture(cinema, day, observed, movies, stored)
+        for url, payload in updates.items():
             db.execute(
                 """
                 INSERT INTO schedules (cinema, day, url, observed, movie) VALUES (?, ?, ?, ?, ?)
@@ -70,6 +59,27 @@ def save_capture(database: Path, cinema: str, day: date, observed: datetime, mov
                 added.append(event)
         result["events"] = added
         return result
+
+
+def prepare_capture(cinema: str, day: date, observed: datetime, movies: dict, stored: dict):
+    """Compare against the requested movies inside the backend's transaction."""
+    stamp = observed.astimezone(UTC).isoformat()
+    previous = {}
+    current = movies.copy()
+    for url, (last_seen, payload) in stored.items():
+        previous[url] = payload
+        if stamp <= last_seen:
+            current[url] = {}
+    result = compare_movies(cinema, day, observed, previous, current)
+    updates = {}
+    for url in result["baseline"] + result["compared"]:
+        movie = current[url]
+        payload = {key: movie.get(key) for key in ("title", "status", "screenings")}
+        if movie.get("cinema_id"):
+            payload.update(cinema_id=movie["cinema_id"], cinema=cinema)
+        payload["poster_url"] = movie_poster(movie) or previous.get(url, {}).get("poster_url")
+        updates[url] = payload
+    return result, updates
 
 
 def picker_posters(path: Path) -> dict[str, str]:

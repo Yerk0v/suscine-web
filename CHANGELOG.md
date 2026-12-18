@@ -1,6 +1,41 @@
 # Changelog
 
-## 0.2.0
+## 0.3.0
+
+### Changes
+
+- Add an optional [Firestore emulator suite](docs/architecture.md#local-firestore-tests)
+  for schedules, showtime events, subscriptions, email confirmation and
+  private alert links. Run `scripts/test-firestore.sh` with Docker and uv.
+- Test concurrent workers with a renewable five-minute collection lease.
+  Preserve each chain's suspension, retry deadline and next lookup across
+  restarts. Reserve deliveries per recipient and screening before sending.
+- Keep overlapping alerts eligible when another match becomes stale.
+  Recheck the subscription and schedule before claiming new deliveries.
+- Compare SQLite and Firestore with [synthetic workloads](docs/benchmarks.md).
+  Reusing alert snapshots and checking receipts first reduced emulator
+  replay reads from 70,002 to 40,002 in the 10,000-alert profile. Both
+  backends produced zero duplicate messages on replay.
+
+### Limits
+
+Firestore support is for local emulator tests only. The CLI and Compose
+services still use SQLite. The benchmarks simulate showtimes and email.
+A crash after SMTP accepts a message but before its receipt is saved can
+still cause a duplicate on retry.
+
+### Upgrade and rollback
+
+Existing SQLite databases, private links, CLI commands and HTTP routes
+remain compatible. No data migration or cloud credentials are required.
+
+Stop the worker and viewer and back up both databases and the worker state
+together. Rebuild the Docker image or run `uv sync --locked --inexact` for
+a Python installation. Check `worker --plan` against the same database
+before enabling email. To roll back, repeat these steps with `v0.2.0`
+and keep the current data directory to preserve delivery history.
+
+## [0.2.0](https://github.com/Yerk0v/suscine-web/releases/tag/v0.2.0) · 2026-12-17
 
 ### Changes
 

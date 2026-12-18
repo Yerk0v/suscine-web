@@ -71,6 +71,7 @@ uv sync --locked --inexact
 uv run pytest -q
 uv run ruff check .
 uv run ruff format --check .
+scripts/test-firestore.sh
 uv run pytest -q tests/*chrome.py
 docker compose -f compose.yaml config --quiet
 docker compose -f compose.yaml -f compose.email.yaml config --quiet
