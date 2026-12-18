@@ -272,7 +272,11 @@ flowchart LR
 ```
 
 The [Terraform setup](../infra/README.md) defines the state bucket in
-`infra/bootstrap` and reserves a separate backend for `infra/production`.
+`infra/bootstrap` and uses a separate state path for `infra/production`.
+The [production root](../infra/README.md#production-image-repository)
+defines one Docker repository and a repository-level grant for the deployer.
+The release workflow will publish one image and pass its digest to both
+Cloud Run entry points.
 Bootstrap also defines four service accounts and a disabled GitHub
 federation provider. Migrate state to the private,
 versioned bucket with [state locking](https://developer.hashicorp.com/terraform/language/backend/gcs).
