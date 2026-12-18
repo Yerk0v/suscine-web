@@ -504,3 +504,42 @@ def test_lost_lease_stops_next_date(firestore_store, db, monkeypatch):
     with pytest.raises(WorkerUnavailable):
         worker.cycle(store, 7, 8000, None)
     assert visited == [DAY]
+
+
+def test_cinemark_alerts_share_dates_but_filter_delivery(alert_store, db, monkeypatch):
+    cinema = "Cinemark Mallplaza Mirador Bío Bío"
+    preferences = {
+        "chain": "cinemark",
+        "url": CINEMARK,
+        "cinemas": [cinema],
+        "mode": "any",
+        "from": "",
+        "to": "",
+        "language": "Subtitulada",
+    }
+    subscribe(alert_store, format="INFINITY VISION", **preferences)
+    subscribe(alert_store, email="second@example.com", format="2D", **preferences)
+    assert len(worker.plan(alert_store, TODAY, 7)) == 7
+
+    times = ["12:00"]
+
+    def read(day):
+        result = capture(cinema, day, *(times if day == DAY else ["12:00"]), cinemark=True)
+        for row in result["movies"][0]["screenings"]:
+            row.update(language="Subtitulada", format="INFINITY VISION")
+        return result
+
+    session = Mock(return_value=nullcontext(read))
+    monkeypatch.setattr(worker, "movie_session", session)
+    mail = Mock()
+    assert worker.cycle(alert_store, 7, 8000, mail)
+    session.assert_called_once_with(cinema, "example", TODAY, budget=ANY)
+    mail.send.assert_not_called()
+
+    times.append("20:00")
+    assert worker.cycle(alert_store, 7, 8000, mail)
+    assert session.call_count == 2
+    mail.send.assert_called_once()
+    recipient, _, body = mail.send.call_args.args
+    assert recipient == "demo@example.com"
+    assert "20:00" in body and "12:00" not in body

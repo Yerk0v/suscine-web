@@ -3,8 +3,10 @@
 import argparse
 import json
 import math
+import os
 import resource
 import sys
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -12,8 +14,10 @@ from tempfile import TemporaryDirectory
 from threading import Barrier, Thread
 from time import perf_counter
 from unittest.mock import patch
+from uuid import uuid4
 
 import httpx
+import pytest
 
 from suscine.browser import SANTIAGO
 from suscine.local import LocalRepository
@@ -143,16 +147,64 @@ def measure_catalog(database, size, viewers):
 
 
 def benchmark(directory: Path, size: int, viewers: int):
-    database = LocalRepository(directory / "benchmark.db")
+    report = run_profile(LocalRepository(directory / "benchmark.db"), size, viewers)
+    report["database_bytes"] = sum(path.stat().st_size for path in directory.glob("*.db"))
+    return report
+
+
+def firestore_benchmark(size: int, viewers: int):
+    from suscine.firestore import emulator_client
+    from suscine.firestore_delivery import FirestoreStore
+
+    client = emulator_client()
+    try:
+        store = FirestoreStore(client, uuid4().hex)
+        # Observe this disposable client's SDK calls only. Count missing lookups too.
+        api = client._firestore_api
+        counts = Counter()
+        get, query, commit = api.batch_get_documents, api.run_query, api.commit
+
+        def counted_get(**kwargs):
+            for row in get(**kwargs):
+                counts["lookups"] += 1
+                yield row
+
+        def counted_query(**kwargs):
+            for row in query(**kwargs):
+                if row.document.name:
+                    counts["query_documents"] += 1
+                yield row
+
+        def counted_commit(**kwargs):
+            result = commit(**kwargs)
+            counts["writes"] += len(result.write_results)
+            return result
+
+        with (
+            patch.object(api, "batch_get_documents", counted_get),
+            patch.object(api, "run_query", counted_query),
+            patch.object(api, "commit", counted_commit),
+        ):
+            report = run_profile(store, size, viewers, counts)
+        report["operations"] = dict(counts)
+        return report
+    finally:
+        client.close()
+
+
+def run_profile(database, size: int, viewers: int, counts=None):
     now = datetime.now(UTC)
     mail = Inbox()
     report = {"alerts": size, "recipients": size // 10}
     started = perf_counter()
 
     def timed(label, fn, *args):
+        start_counts = counts.copy() if counts is not None else None
         before = perf_counter()
         result = fn(*args)
         report[label + "_seconds"] = round(perf_counter() - before, 3)
+        if counts is not None:
+            report[label + "_operations"] = dict(counts - start_counts)
         print(label, report[label + "_seconds"], file=sys.stderr, flush=True)
         return result
 
@@ -165,13 +217,12 @@ def benchmark(directory: Path, size: int, viewers: int):
     assert baseline == 0 and added == size
     sent = timed("delivery", notify, database, 8000, mail)
     assert sent == mail.count == size
-    collect(database, now, size, 2)
+    timed("removal", collect, database, now, size, 2)
     replay = timed("reappearance", collect, database, now, size, 3)
     duplicates = timed("repeat_delivery", notify, database, 8000, mail)
     assert replay == duplicates == 0 and mail.count == size
     report.update(events=added, simulated_emails=sent, duplicate_emails=duplicates)
-    report.update(measure_catalog(database, size, viewers))
-    report["database_bytes"] = sum(path.stat().st_size for path in directory.glob("*.db"))
+    report.update(timed("catalog", measure_catalog, database, size, viewers))
     report["elapsed_seconds"] = round(perf_counter() - started, 3)
     peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     report["peak_mib"] = round(peak / (1024**2 if sys.platform == "darwin" else 1024), 1)
@@ -184,14 +235,27 @@ def test_small_benchmark(tmp_path):
     assert report["duplicate_emails"] == 0
 
 
+@pytest.mark.skipif(os.getenv("SUSCINE_TEST_FIRESTORE") != "1", reason="Requires the emulator")
+def test_firestore_benchmark():
+    report = firestore_benchmark(100, 2)
+    assert report["screenings"] == 1000
+    assert report["duplicate_emails"] == 0
+    assert report["delivery_operations"]["writes"] > 0
+    assert report["repeat_delivery_operations"].get("writes", 0) == 0
+    assert report["catalog_operations"]["query_documents"] == 100
+    assert report["catalog_operations"]["lookups"] >= 2
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--firestore", action="store_true", help="Use the loopback emulator")
     parser.add_argument("--full", action="store_true")
     parser.add_argument("--viewers", type=int, choices=range(1, 51), default=2)
     args = parser.parse_args()
-    with TemporaryDirectory(prefix="suscine-load-") as directory:
-        print(
-            json.dumps(
-                benchmark(Path(directory), 10000 if args.full else 100, args.viewers), indent=2
-            )
-        )
+    size = 10000 if args.full else 100
+    if args.firestore:
+        result = firestore_benchmark(size, args.viewers)
+    else:
+        with TemporaryDirectory(prefix="suscine-load-") as directory:
+            result = benchmark(Path(directory), size, args.viewers)
+    print(json.dumps(result, indent=2))
