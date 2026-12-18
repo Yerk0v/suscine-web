@@ -1,4 +1,4 @@
-# Terraform bootstrap for Suscine
+# Terraform for Suscine
 
 Suscine still runs locally. You can develop and test the application without
 a Google Cloud account. Bootstrap defines a private state bucket, service
@@ -11,7 +11,7 @@ share one bucket and keep separate state paths.
 | Root | GCS prefix | Purpose |
 | --- | --- | --- |
 | `infra/bootstrap` | `suscine/bootstrap` | State bucket, service accounts and federation |
-| `infra/production` | `suscine/production` | Reserved for application infrastructure |
+| `infra/production` | `suscine/production` | Artifact Registry and repository access |
 
 The prefixes separate Terraform operations. They do not grant or restrict
 access. Keep state access with the infrastructure owner. Keep mail passwords
@@ -43,9 +43,9 @@ The bootstrap configuration defines four accounts in the selected project.
 | `suscine-scheduler` | Trigger the worker job |
 
 Bootstrap grants none of these accounts project roles, state access or
-permissions on application resources. Add narrowly scoped grants alongside
-the resources in later changes. Keep the state bucket and identity policy
-under owner control. A future Terraform workflow needs a separate identity.
+permissions on application resources. The production root grants the
+deployer write access to the Suscine image repository. Keep the state
+bucket and identity policy under owner control. A future Terraform workflow needs a separate identity.
 
 ### GitHub Workload Identity Federation
 
@@ -152,7 +152,44 @@ terraform -chdir=infra/bootstrap state list
 terraform -chdir=infra/production init -backend-config="bucket=$bucket"
 ```
 
-The production root currently contains only its backend declaration. GCS
-supports state locking. Leave locking enabled and let ongoing operations
+GCS supports state locking. Leave locking enabled and let ongoing operations
 finish before retrying a locked operation. Object versioning retains earlier
 state versions, which consume storage. Review retention as usage grows.
+
+## Production image repository
+
+The [registry configuration](production/registry.tf) defines one standard
+Docker repository named `suscine`. The default [location](https://docs.cloud.google.com/artifact-registry/docs/repositories/repo-locations)
+is Santiago. Use the same project ID as bootstrap. If you chose a different
+region, set `TF_VAR_region` consistently for both roots.
+
+The production plan should enable the Artifact Registry API, create the
+repository and add one [repository-level writer grant](https://docs.cloud.google.com/artifact-registry/docs/access-control)
+for `suscine-deployer`. It derives the service account email from the project
+ID and the bootstrap account name. It does not read privileged bootstrap
+state. Complete bootstrap first so the account exists. The viewer, worker
+and scheduler receive no registry grants here. Check inherited project
+permissions separately before publishing.
+
+The owner can review the production plan after initializing the GCS backend.
+Run from the repository root. These commands need the approved project and
+credentials. Routine local validation uses `scripts/test-terraform.sh` instead.
+
+```bash
+terraform -chdir=infra/production plan
+```
+
+After a future approved apply, `terraform -chdir=infra/production output -raw image`
+will return the shared image path, for example
+`southamerica-west1-docker.pkg.dev/demo-cinema/suscine/app`.
+
+Use a unique release tag such as `v0.4.0`. With
+[immutable tags](https://docs.cloud.google.com/artifact-registry/docs/repositories/create-repos),
+a tag stays bound to its original digest. On a retry, verify and reuse the
+published digest. Roll back by deploying an earlier digest to both the
+viewer and worker. Avoid a moving `latest` tag. Terraform deletion protection
+is enabled. Tagged releases will accumulate, so review storage use before
+increasing release frequency.
+
+This configuration does not build or push images, enable GitHub federation
+or create Cloud Run resources.
