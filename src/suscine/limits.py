@@ -17,6 +17,8 @@ class WorkerUnavailable(OSError):
 class AccessBlocked(ValueError):
     """Stop polling this chain."""
 
+    response_summary: str = ""
+
 
 class Forbidden(AccessBlocked):
     """HTTP 403."""
@@ -60,10 +62,17 @@ class RequestBudget:
             host = urlsplit(response.url).hostname or ""
             if host != domain and not host.endswith("." + domain):
                 return
+            # Keep the first 403 even if other in-flight requests finish later.
+            if isinstance(self.error, Forbidden):
+                return
+            resource = response.request.resource_type
+            summary = f"http={response.status} host={host} resource={resource}"
             if response.status == 403:
-                self.error = Forbidden()
-            elif not isinstance(self.error, Forbidden):
-                self.error = RateLimited(retry_after=response.headers.get("retry-after"))
+                error = Forbidden(summary)
+            else:
+                error = RateLimited(summary, retry_after=response.headers.get("retry-after"))
+            error.response_summary = summary
+            self.error = error
 
         page.context.on("response", observe)
         page.context.route("**/*", route_request)
