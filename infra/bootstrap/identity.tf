@@ -3,6 +3,11 @@ variable "enable_github_deployments" {
   type        = bool
   default     = false
   nullable    = false
+
+  validation {
+    condition     = !var.enable_github_deployments || var.environment == "prod"
+    error_message = "The release workflow is production only."
+  }
 }
 
 locals {
@@ -34,7 +39,7 @@ resource "google_service_account" "suscine" {
   for_each = local.accounts
 
   project      = var.project_id
-  account_id   = "suscine-${each.key}"
+  account_id   = "${module.names.identity}-${each.key}"
   display_name = each.value
 
   depends_on = [google_project_service.identity]
@@ -42,7 +47,7 @@ resource "google_service_account" "suscine" {
 
 resource "google_iam_workload_identity_pool" "github" {
   project                   = var.project_id
-  workload_identity_pool_id = "suscine-releases"
+  workload_identity_pool_id = "${module.names.identity}-releases"
   display_name              = "Suscine GitHub releases"
 
   depends_on = [google_project_service.identity]

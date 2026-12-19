@@ -19,10 +19,10 @@ resource "google_project_iam_member" "runtime" {
   for_each = toset(["web", "worker"])
   project  = var.project_id
   role     = "roles/datastore.user"
-  member   = "serviceAccount:suscine-${each.key}@${var.project_id}.iam.gserviceaccount.com"
+  member   = "serviceAccount:${module.names.identity}-${each.key}@${var.project_id}.iam.gserviceaccount.com"
 
   condition {
-    title      = "suscine-database"
+    title      = "${module.names.prefix}-database"
     expression = "resource.name == 'projects/${var.project_id}/databases/${google_firestore_database.app.name}'"
   }
 }

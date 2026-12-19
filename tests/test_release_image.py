@@ -12,7 +12,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 SHA = "a" * 40
-IMAGE = "southamerica-west1-docker.pkg.dev/demo-cinema/suscine/app"
+IMAGE = "southamerica-west1-docker.pkg.dev/demo-cinema/scin-prod/app"
 DIGEST = "sha256:" + "b" * 64
 
 
@@ -65,9 +65,12 @@ def test_registry_failure_cannot_trigger_push(publisher):
     subprocess.run.assert_not_called()
 
 
-def test_reject_untrusted_registry(publisher):
+@pytest.mark.parametrize(
+    "image", ["example.org/project/scin-prod/app", IMAGE.replace("prod", "dev")]
+)
+def test_reject_untrusted_registry(publisher, image):
     with pytest.raises(ValueError):
-        publisher.publish("example.org/project/suscine/app", "v0.4.0", SHA, "fake")
+        publisher.publish(image, "v0.4.0", SHA, "fake")
     publisher.urlopen.assert_not_called()
     subprocess.run.assert_not_called()
 

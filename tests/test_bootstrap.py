@@ -57,6 +57,8 @@ def test_new_project(check):
         ({"ADC_STATUS": "1"}, "Application Default Credentials"),
         ({"BILLING": "False"}, "billing account"),
         ({"SERVICES": "serviceusage.googleapis.com"}, "storage.googleapis.com"),
+        ({"BUCKET": "scin-prod-tfstate"}, "already exists"),
+        ({"BUCKET": "scin-dev-tfstate"}, "already exists"),
         ({"BUCKET": "demo-cinema-suscine-tfstate"}, "already exists"),
     ],
 )

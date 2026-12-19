@@ -31,13 +31,34 @@ variable "region" {
   nullable    = false
 }
 
+variable "environment" {
+  description = "Use a separate project and backend for each environment."
+  type        = string
+  default     = "prod"
+  nullable    = false
+}
+
+module "names" {
+  source      = "../names"
+  project_id  = var.project_id
+  environment = var.environment
+}
+
 provider "google" {
   project = var.project_id
   region  = var.region
 }
 
+# Preserve the live bucket while both Terraform backends move to the short name.
+moved {
+  from = google_storage_bucket.state
+  to   = google_storage_bucket.state["previous"]
+}
+
 resource "google_storage_bucket" "state" {
-  name                        = "${var.project_id}-suscine-tfstate"
+  for_each = module.names.buckets
+
+  name                        = each.value
   location                    = var.region
   uniform_bucket_level_access = true
   public_access_prevention    = "enforced"
@@ -54,5 +75,5 @@ resource "google_storage_bucket" "state" {
 
 output "state_bucket" {
   description = "GCS backend bucket shared by the bootstrap and production roots."
-  value       = google_storage_bucket.state.name
+  value       = google_storage_bucket.state["current"].name
 }

@@ -11,7 +11,7 @@ variable "enable_schedule" {
 }
 
 locals {
-  scheduler_account = "suscine-scheduler@${var.project_id}.iam.gserviceaccount.com"
+  scheduler_account = "${module.names.identity}-scheduler@${var.project_id}.iam.gserviceaccount.com"
 }
 
 resource "google_project_service" "scheduler" {
@@ -33,7 +33,7 @@ resource "google_cloud_run_v2_job_iam_member" "scheduler" {
 resource "google_cloud_scheduler_job" "worker" {
   count   = var.image_digest == null ? 0 : 1
   project = var.project_id
-  name    = "suscine-hourly"
+  name    = "${module.names.prefix}-hourly"
   # Scheduler is available in São Paulo. The target job stays in the app region.
   region    = "southamerica-east1"
   schedule  = "0 * * * *"

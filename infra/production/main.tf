@@ -16,6 +16,19 @@ variable "region" {
   nullable    = false
 }
 
+variable "environment" {
+  description = "Use a separate project and backend for each environment."
+  type        = string
+  default     = "prod"
+  nullable    = false
+}
+
+module "names" {
+  source      = "../names"
+  project_id  = var.project_id
+  environment = var.environment
+}
+
 provider "google" {
   project = var.project_id
   region  = var.region

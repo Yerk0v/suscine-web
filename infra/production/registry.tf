@@ -7,7 +7,7 @@ resource "google_project_service" "registry" {
 resource "google_artifact_registry_repository" "images" {
   project         = var.project_id
   location        = var.region
-  repository_id   = "suscine"
+  repository_id   = module.names.prefix
   description     = "Release images shared by the Suscine viewer and worker"
   format          = "DOCKER"
   mode            = "STANDARD_REPOSITORY"
@@ -25,7 +25,7 @@ resource "google_artifact_registry_repository_iam_member" "deployer" {
   location   = google_artifact_registry_repository.images.location
   repository = google_artifact_registry_repository.images.repository_id
   role       = "roles/artifactregistry.writer"
-  member     = "serviceAccount:suscine-deployer@${var.project_id}.iam.gserviceaccount.com"
+  member     = "serviceAccount:${module.names.identity}-deployer@${var.project_id}.iam.gserviceaccount.com"
 }
 
 locals {

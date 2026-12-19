@@ -17,7 +17,7 @@ run "disabled_until_review" {
 
   assert {
     condition = toset([for account in google_service_account.suscine : account.account_id]) == toset([
-      "suscine-deployer", "suscine-scheduler", "suscine-web", "suscine-worker"
+      "scin-prod-deployer", "scin-prod-scheduler", "scin-prod-web", "scin-prod-worker"
     ])
     error_message = "Use separate deployer, scheduler, web and worker accounts."
   }
@@ -39,7 +39,7 @@ run "only_release_workflow_can_impersonate_deployer" {
     target          = google_iam_workload_identity_pool.github
     override_during = plan
     values = {
-      name = "projects/123456789012/locations/global/workloadIdentityPools/suscine-releases"
+      name = "projects/123456789012/locations/global/workloadIdentityPools/scin-prod-releases"
     }
   }
 
@@ -47,7 +47,7 @@ run "only_release_workflow_can_impersonate_deployer" {
     target          = google_service_account.suscine["deployer"]
     override_during = plan
     values = {
-      name = "projects/demo-cinema/serviceAccounts/suscine-deployer@demo-cinema.iam.gserviceaccount.com"
+      name = "projects/demo-cinema/serviceAccounts/scin-prod-deployer@demo-cinema.iam.gserviceaccount.com"
     }
   }
 
@@ -72,8 +72,8 @@ run "only_release_workflow_can_impersonate_deployer" {
     condition = (
       length(google_service_account_iam_member.github_deployer) == 1 &&
       google_service_account_iam_member.github_deployer[0].role == "roles/iam.workloadIdentityUser" &&
-      google_service_account_iam_member.github_deployer[0].service_account_id == "projects/demo-cinema/serviceAccounts/suscine-deployer@demo-cinema.iam.gserviceaccount.com" &&
-      google_service_account_iam_member.github_deployer[0].member == "principalSet://iam.googleapis.com/projects/123456789012/locations/global/workloadIdentityPools/suscine-releases/attribute.repository_id/1495682712"
+      google_service_account_iam_member.github_deployer[0].service_account_id == "projects/demo-cinema/serviceAccounts/scin-prod-deployer@demo-cinema.iam.gserviceaccount.com" &&
+      google_service_account_iam_member.github_deployer[0].member == "principalSet://iam.googleapis.com/projects/123456789012/locations/global/workloadIdentityPools/scin-prod-releases/attribute.repository_id/1495682712"
     )
     error_message = "Bind only the Suscine repository to the deployer."
   }

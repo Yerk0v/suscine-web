@@ -24,7 +24,7 @@ resource "google_cloud_run_v2_service" "viewer" {
   count                = var.image_digest == null ? 0 : 1
   project              = var.project_id
   location             = var.region
-  name                 = "suscine-web"
+  name                 = "${module.names.prefix}-web"
   invoker_iam_disabled = false
   deletion_protection  = true
 
@@ -34,7 +34,7 @@ resource "google_cloud_run_v2_service" "viewer" {
   }
 
   template {
-    service_account = "suscine-web@${var.project_id}.iam.gserviceaccount.com"
+    service_account = "${module.names.identity}-web@${var.project_id}.iam.gserviceaccount.com"
 
     containers {
       image   = local.release_image
@@ -94,7 +94,7 @@ resource "google_cloud_run_v2_job" "worker" {
   count               = var.image_digest == null ? 0 : 1
   project             = var.project_id
   location            = var.region
-  name                = "suscine-worker"
+  name                = "${module.names.prefix}-worker"
   deletion_protection = true
 
   template {
@@ -102,7 +102,7 @@ resource "google_cloud_run_v2_job" "worker" {
     parallelism = 1
 
     template {
-      service_account = "suscine-worker@${var.project_id}.iam.gserviceaccount.com"
+      service_account = "${module.names.identity}-worker@${var.project_id}.iam.gserviceaccount.com"
       max_retries     = 0
       timeout         = "900s"
 

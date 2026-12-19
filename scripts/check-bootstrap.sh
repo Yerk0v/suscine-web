@@ -26,7 +26,7 @@ for api in serviceusage.googleapis.com storage.googleapis.com; do
 done
 
 buckets=$(gcloud storage buckets list --project="$project" --format='value(name)')
-if grep -Fxq "$project-suscine-tfstate" <<<"$buckets"; then
+if grep -Fxq -e "$project-suscine-tfstate" -e scin-prod-tfstate -e scin-dev-tfstate <<<"$buckets"; then
   stop "State bucket already exists. Review the existing backend before continuing."
 fi
 

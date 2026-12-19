@@ -49,11 +49,11 @@ run "hourly_preview" {
       google_cloud_scheduler_job.worker[0].time_zone == "Etc/UTC" &&
       google_cloud_scheduler_job.worker[0].retry_config[0].retry_count == 0 &&
       google_cloud_scheduler_job.worker[0].http_target[0].http_method == "POST" &&
-      google_cloud_scheduler_job.worker[0].http_target[0].uri == "https://run.googleapis.com/v2/projects/demo-cinema/locations/southamerica-west1/jobs/suscine-worker:run" &&
-      google_cloud_scheduler_job.worker[0].http_target[0].oauth_token[0].service_account_email == "suscine-scheduler@demo-cinema.iam.gserviceaccount.com" &&
-      google_cloud_run_v2_job_iam_member.scheduler[0].member == "serviceAccount:suscine-scheduler@demo-cinema.iam.gserviceaccount.com" &&
+      google_cloud_scheduler_job.worker[0].http_target[0].uri == "https://run.googleapis.com/v2/projects/demo-cinema/locations/southamerica-west1/jobs/scin-prod-worker:run" &&
+      google_cloud_scheduler_job.worker[0].http_target[0].oauth_token[0].service_account_email == "scin-prod-scheduler@demo-cinema.iam.gserviceaccount.com" &&
+      google_cloud_run_v2_job_iam_member.scheduler[0].member == "serviceAccount:scin-prod-scheduler@demo-cinema.iam.gserviceaccount.com" &&
       google_cloud_run_v2_job_iam_member.scheduler[0].role == "roles/run.invoker" &&
-      google_cloud_run_v2_job_iam_member.scheduler[0].name == "suscine-worker" &&
+      google_cloud_run_v2_job_iam_member.scheduler[0].name == "scin-prod-worker" &&
       !contains(google_cloud_run_v2_job.worker[0].template[0].template[0].containers[0].args, "--send")
     )
     error_message = "Invoke only the worker hourly through OAuth without enabling email."
@@ -79,8 +79,8 @@ run "manual_email" {
           env.value
         )
         } == {
-        SMTP_USERNAME      = "suscine-smtp-username:2"
-        SMTP_PASSWORD      = "suscine-smtp-password:7"
+        SMTP_USERNAME      = "scin-prod-smtp-username:2"
+        SMTP_PASSWORD      = "scin-prod-smtp-password:7"
         SMTP_HOST          = "smtp.gmail.com"
         SMTP_PORT          = "587"
         SUSCINE_PUBLIC_URL = var.mail.public_url
@@ -95,7 +95,7 @@ run "manual_email" {
       worker = google_secret_manager_secret_iam_member.worker
       } : length(grants) == 2 && alltrue([for key, grant in grants :
         grant.role == "roles/secretmanager.secretAccessor" &&
-        grant.member == "serviceAccount:suscine-${account}@demo-cinema.iam.gserviceaccount.com" &&
+        grant.member == "serviceAccount:scin-prod-${account}@demo-cinema.iam.gserviceaccount.com" &&
         grant.secret_id == google_secret_manager_secret.smtp[key].secret_id
     ])])
     error_message = "Limit each runtime grant to one SMTP secret."

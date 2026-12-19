@@ -18,6 +18,57 @@ The prefixes separate Terraform operations. They do not grant or restrict
 access. Keep state access with the infrastructure owner. Keep mail passwords
 and other secret values out of Terraform inputs, plans, outputs and Git.
 
+## Environment names
+
+The [naming module](names/main.tf) uses `scin-dev` and `scin-prod`.
+Keep a separate project, checkout and state bucket for each environment.
+The same two Terraform roots run in both. Set `TF_VAR_environment=dev`
+for development or `TF_VAR_environment=prod` for production (the default).
+Keep this setting for both roots. Never change environments in a checkout
+that already points at another environment's state.
+
+| Resource | Development | Production |
+| --- | --- | --- |
+| State bucket | `scin-dev-tfstate` | `scin-prod-tfstate` |
+| Image repository | `scin-dev` | `scin-prod` |
+| Viewer | `scin-dev-web` | `scin-prod-web` |
+| Worker | `scin-dev-worker` | `scin-prod-worker` |
+| Schedule | `scin-dev-hourly` | `scin-prod-hourly` |
+
+Firestore uses `(default)` in each project. New service accounts and pools
+use the environment prefix. The original production project
+`suscine-side-project` keeps its existing `suscine-*` identities to avoid
+replacement. The GitHub release workflow publishes to production only.
+Cloud Storage names are global. Check availability before bootstrapping.
+
+### Move the original production state
+
+Use the original checkout connected to the existing bucket. Pause other
+Terraform operations until both roots are verified. Keep private backups
+of both states and discard any plans saved before this migration.
+
+1. From the repository root, set `TF_VAR_project_id=suscine-side-project`
+   and `TF_VAR_environment=prod` in the environment. Confirm both backends
+   still point at `suscine-side-project-suscine-tfstate`. Run
+   `terraform -chdir=infra/bootstrap init -lockfile=readonly` with the
+   existing backend to load the local module.
+2. Review the bootstrap plan. Expect one new bucket and an address move
+   to `google_storage_bucket.state["previous"]`. Stop if any existing resource
+   changes or is destroyed. Apply only the approved bootstrap plan.
+3. Check the new bucket is empty. For each root, run the corresponding
+   [migration](https://developer.hashicorp.com/terraform/cli/commands/init#backend-initialization)
+   below. Confirm copying only into the expected empty prefix.
+
+```bash
+terraform -chdir=infra/bootstrap init -migrate-state -backend-config=bucket=scin-prod-tfstate
+terraform -chdir=infra/production init -migrate-state -backend-config=bucket=scin-prod-tfstate
+```
+
+4. Compare state lineages, resources and outputs against the backups.
+   Expect no bootstrap changes and regenerate the production plan. If the
+   production state was empty, verify it remains empty. Keep the old bucket
+   protected for recovery. Point all future checkouts at the new bucket.
+
 ## Test without cloud credentials
 
 Run from the repository root with Terraform 1.16.1, the version used in CI.
@@ -34,7 +85,7 @@ Commit the provider lockfile when deliberately updating dependencies.
 
 ## Who can deploy?
 
-The bootstrap configuration defines four accounts in the selected project.
+The original production project uses these four bootstrap accounts.
 
 | Account | Intended use |
 | --- | --- |
@@ -124,7 +175,7 @@ The owner needs permission to enable APIs and manage the bucket, service
 accounts and workload identity pool. First check
 the project, permissions and intended region. The default is
 [Santiago](https://docs.cloud.google.com/storage/docs/locations)
-(`southamerica-west1`). The bucket name is derived from the project ID.
+(`southamerica-west1`). The bucket name uses the environment prefix.
 Changing its name or location later can require replacement.
 
 The [GCS backend](https://developer.hashicorp.com/terraform/language/backend/gcs)
@@ -180,7 +231,7 @@ From the repository root, set `TF_VAR_project_id` for the same project.
 Use the normal GCS backend without the initial local override.
 
 ```bash
-bucket="${TF_VAR_project_id:?Set TF_VAR_project_id first}-suscine-tfstate"
+bucket="scin-${TF_VAR_environment:-prod}-tfstate"
 terraform -chdir=infra/bootstrap init -backend-config="bucket=$bucket"
 terraform -chdir=infra/bootstrap state list
 terraform -chdir=infra/production init -backend-config="bucket=$bucket"
@@ -210,7 +261,7 @@ for the CLI and local tests.
 ## Production image repository
 
 The [registry configuration](production/registry.tf) defines one standard
-Docker repository named `suscine`. The default [location](https://docs.cloud.google.com/artifact-registry/docs/repositories/repo-locations)
+Docker repository named `scin-prod` in production. The default [location](https://docs.cloud.google.com/artifact-registry/docs/repositories/repo-locations)
 is Santiago. Use the same project ID as bootstrap. If you chose a different
 region, set `TF_VAR_region` consistently for both roots.
 
@@ -232,7 +283,7 @@ terraform -chdir=infra/production plan
 
 After a future approved apply, `terraform -chdir=infra/production output -raw image`
 will return the shared image path, for example
-`southamerica-west1-docker.pkg.dev/demo-cinema/suscine/app`.
+`southamerica-west1-docker.pkg.dev/demo-cinema/scin-prod/app`.
 
 Use a unique release tag such as `v0.4.0`. With
 [immutable tags](https://docs.cloud.google.com/artifact-registry/docs/repositories/create-repos),
@@ -265,8 +316,8 @@ endpoint that requires authorization. Review inherited access before the trial.
 
 | Runtime | Initial settings |
 | --- | --- |
-| `suscine-web` | 0–2 instances, 1 CPU and 512 MiB each. Listens on port 8080 and checks Firestore at `/readyz` during startup. |
-| `suscine-worker` | One manual task, 1 CPU, 2 GiB, 15-minute timeout and zero retries. Uses the image's virtual display. |
+| `scin-prod-web` | 0–2 instances, 1 CPU and 512 MiB each. Listens on port 8080 and checks Firestore at `/readyz` during startup. |
+| `scin-prod-worker` | One manual task, 1 CPU, 2 GiB, 15-minute timeout and zero retries. Uses the image's virtual display. |
 
 Provisioning does not execute the job. Both commands use the project's
 default Firestore database with separate runtime identities. Email and
@@ -286,8 +337,8 @@ The [mail configuration](production/mail.tf) creates two empty secrets with
 automatic replication and deletion protection. Leave `mail` unset until
 the owner is ready to test real email.
 
-1. In Secret Manager, add the Gmail address to `suscine-smtp-username` and
-   the app password to `suscine-smtp-password` as separate versions.
+1. In Secret Manager, add the Gmail address to `scin-prod-smtp-username` and
+   the app password to `scin-prod-smtp-password` as separate versions.
    Keep both values out of Git, Terraform and shell history.
 2. Verify the intended tester can open the trusted viewer origin. The
    private trial still requires Cloud Run authorization. Review existing

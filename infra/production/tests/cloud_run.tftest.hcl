@@ -50,7 +50,7 @@ run "deploy_same_release" {
       !google_cloud_run_v2_service.viewer[0].invoker_iam_disabled &&
       google_cloud_run_v2_service.viewer[0].scaling[0].min_instance_count == 0 &&
       google_cloud_run_v2_service.viewer[0].scaling[0].max_instance_count == 2 &&
-      google_cloud_run_v2_service.viewer[0].template[0].service_account == "suscine-web@demo-cinema.iam.gserviceaccount.com" &&
+      google_cloud_run_v2_service.viewer[0].template[0].service_account == "scin-prod-web@demo-cinema.iam.gserviceaccount.com" &&
       google_cloud_run_v2_service.viewer[0].template[0].containers[0].command == tolist(["suscine"]) &&
       google_cloud_run_v2_service.viewer[0].template[0].containers[0].args == tolist(["serve", "--bind", "0.0.0.0", "--firestore-project", var.project_id]) &&
       google_cloud_run_v2_service.viewer[0].template[0].containers[0].startup_probe[0].http_get[0].path == "/readyz"
@@ -64,9 +64,42 @@ run "deploy_same_release" {
       google_cloud_run_v2_job.worker[0].template[0].parallelism == 1 &&
       google_cloud_run_v2_job.worker[0].template[0].template[0].max_retries == 0 &&
       google_cloud_run_v2_job.worker[0].template[0].template[0].timeout == "900s" &&
-      google_cloud_run_v2_job.worker[0].template[0].template[0].service_account == "suscine-worker@demo-cinema.iam.gserviceaccount.com" &&
+      google_cloud_run_v2_job.worker[0].template[0].template[0].service_account == "scin-prod-worker@demo-cinema.iam.gserviceaccount.com" &&
       google_cloud_run_v2_job.worker[0].template[0].template[0].containers[0].args == tolist(["worker", "--once", "--firestore-project", var.project_id])
     )
     error_message = "Run one bounded cycle without automatic retries or email."
+  }
+}
+
+run "development_names" {
+  command = plan
+  variables {
+    environment  = "dev"
+    image_digest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+  }
+  assert {
+    condition = (
+      output.image == "southamerica-west1-docker.pkg.dev/demo-cinema/scin-dev/app" &&
+      google_cloud_run_v2_service.viewer[0].name == "scin-dev-web" &&
+      google_cloud_run_v2_job.worker[0].name == "scin-dev-worker" &&
+      google_cloud_scheduler_job.worker[0].name == "scin-dev-hourly" &&
+      google_secret_manager_secret.smtp["SMTP_PASSWORD"].secret_id == "scin-dev-smtp-password" &&
+      google_project_iam_member.runtime["web"].member == "serviceAccount:scin-dev-web@demo-cinema.iam.gserviceaccount.com"
+    )
+    error_message = "Use the development prefix throughout the application."
+  }
+}
+
+run "existing_production_grants" {
+  command = plan
+  variables {
+    project_id = "suscine-side-project"
+  }
+  assert {
+    condition = (
+      google_artifact_registry_repository_iam_member.deployer.member == "serviceAccount:suscine-deployer@suscine-side-project.iam.gserviceaccount.com" &&
+      google_project_iam_member.runtime["worker"].member == "serviceAccount:suscine-worker@suscine-side-project.iam.gserviceaccount.com"
+    )
+    error_message = "Use the existing production identities."
   }
 }
