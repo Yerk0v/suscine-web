@@ -288,8 +288,10 @@ Bootstrap also defines four service accounts and a disabled GitHub
 federation provider. Migrate state to the private,
 versioned bucket with [state locking](https://developer.hashicorp.com/terraform/language/backend/gcs).
 Manage application resources in `infra/production` under a separate state
-prefix. Keep privileged Terraform changes owner-reviewed. Terraform should
-manage secret containers. Add secret values outside Git and Terraform state.
+prefix. Keep privileged Terraform changes owner-reviewed. Terraform manages
+[empty SMTP secrets and a paused schedule](../infra/README.md#email-and-scheduling).
+Add secret values outside Git and Terraform state. Only the hourly trigger
+uses São Paulo. It calls the worker in the selected application region.
 
 | Bootstrap identity | Planned resource access |
 | --- | --- |

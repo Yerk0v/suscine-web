@@ -12,7 +12,7 @@ share one bucket and keep separate state paths.
 | Root | GCS prefix | Purpose |
 | --- | --- | --- |
 | `infra/bootstrap` | `suscine/bootstrap` | State bucket, service accounts and federation |
-| `infra/production` | `suscine/production` | Artifact Registry, Firestore, optional Cloud Run and application access |
+| `infra/production` | `suscine/production` | Artifact Registry, Firestore, optional Cloud Run, Scheduler and Secret Manager |
 
 The prefixes separate Terraform operations. They do not grant or restrict
 access. Keep state access with the infrastructure owner. Keep mail passwords
@@ -221,13 +221,14 @@ After publication, verify the repository and commit in the workflow summary.
 Set `TF_VAR_image_digest` to just the `sha256:` prefix and 64 hexadecimal
 characters after the `@` in the approved image reference. Review
 `terraform -chdir=infra/production plan` with the same project and region.
-Expect the Run API, one service and one job on the same digest.
+Expect the Run, Scheduler and Secret Manager APIs, one service and one
+job on the same digest, a paused schedule and two empty SMTP secrets.
 Keep supplying the digest on subsequent plans. Removing it requests deletion
 of protected resources. To roll back, plan with the previous compatible digest.
 
 The [Cloud Run configuration](production/cloud_run.tf) keeps the
 [invoker IAM check](https://docs.cloud.google.com/run/docs/securing/managing-access)
-enabled and adds no invocation grants. The viewer has an internet-reachable
+enabled and adds no viewer invocation grants. The viewer has an internet-reachable
 endpoint that requires authorization. Review inherited access before the trial.
 
 | Runtime | Initial settings |
@@ -241,3 +242,56 @@ scheduling stay off. **Preview still collects and writes schedules** when
 confirmed alerts exist. For the first manual run, verify the database is
 empty and expect zero lookups. Check anonymous access is denied and verify
 the viewer with an authorized identity before the [controlled trial](../docs/architecture.md#how-to-validate-the-migration).
+
+## Email and scheduling
+
+The first image plan keeps both switches off. After manual testing, review
+each change separately. Keep the approved image digest in every plan.
+
+### Email
+
+The [mail configuration](production/mail.tf) creates two empty secrets with
+automatic replication and deletion protection. Leave `mail` unset until
+the owner is ready to test real email.
+
+1. In Secret Manager, add the Gmail address to `suscine-smtp-username` and
+   the app password to `suscine-smtp-password` as separate versions.
+   Keep both values out of Git, Terraform and shell history.
+2. Verify the intended tester can open the trusted viewer origin. The
+   private trial still requires Cloud Run authorization. Review existing
+   confirmed alerts and pending deliveries before enabling either sender.
+3. Set `mail` using only the HTTPS origin and the two numeric version IDs.
+   The following example uses placeholders.
+
+```hcl
+mail = {
+  public_url       = "https://alerts.example.org"
+  username_version = "2"
+  password_version = "7"
+}
+```
+
+Both runtime accounts get Secret Accessor on the two secrets. Cloud Run
+[loads the pinned versions](https://docs.cloud.google.com/run/docs/configuring/services/secrets)
+as environment variables. The viewer sends confirmations immediately on
+signup. The worker sends matches when invoked. Keep scheduling off while
+checking one test address. To rotate, update the version IDs and verify
+both senders before disabling old versions. To disable email, set `mail`
+back to `null` and review removal of the grants, variables and send flags.
+
+### Hourly worker
+
+The [scheduler](production/scheduler.tf) uses [São Paulo](https://docs.cloud.google.com/scheduler/docs/locations)
+for the trigger and targets the worker in the application region. It starts
+paused with no invocation grant. Check inherited IAM permissions separately.
+
+After the controlled trial, setting `enable_schedule = true` grants
+`suscine-scheduler` the invoker role on the worker job and resumes the
+[OAuth trigger](https://docs.cloud.google.com/run/docs/execute/jobs-on-schedule)
+at the top of each UTC hour. Scheduler retries are disabled. Check the
+worker execution logs for completion, since a successful trigger only
+confirms that Cloud Run accepted the request.
+
+Set `enable_schedule = false` to pause future triggers and remove the grant.
+An execution already in progress can finish. Disabling email alone still
+allows collection.
