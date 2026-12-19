@@ -12,7 +12,7 @@ share one bucket and keep separate state paths.
 | Root | GCS prefix | Purpose |
 | --- | --- | --- |
 | `infra/bootstrap` | `suscine/bootstrap` | State bucket, service accounts and federation |
-| `infra/production` | `suscine/production` | Artifact Registry, Firestore and application access |
+| `infra/production` | `suscine/production` | Artifact Registry, Firestore, optional Cloud Run and application access |
 
 The prefixes separate Terraform operations. They do not grant or restrict
 access. Keep state access with the infrastructure owner. Keep mail passwords
@@ -210,5 +210,34 @@ viewer and worker. Avoid a moving `latest` tag. Terraform deletion protection
 is enabled. Tagged releases will accumulate, so review storage use before
 increasing release frequency.
 
-This configuration does not build or push images, enable GitHub federation
-or create Cloud Run resources.
+## Private Cloud Run trial
+
+Leave `image_digest` unset for the initial production plan. This skips the
+Cloud Run API, service and job so the registry can exist before the first
+image is published. The [image workflow](../docs/releases.md#publish-a-release-image)
+publishes a release separately. Terraform remains owner-managed.
+
+After publication, verify the repository and commit in the workflow summary.
+Set `TF_VAR_image_digest` to just the `sha256:` prefix and 64 hexadecimal
+characters after the `@` in the approved image reference. Review
+`terraform -chdir=infra/production plan` with the same project and region.
+Expect the Run API, one service and one job on the same digest.
+Keep supplying the digest on subsequent plans. Removing it requests deletion
+of protected resources. To roll back, plan with the previous compatible digest.
+
+The [Cloud Run configuration](production/cloud_run.tf) keeps the
+[invoker IAM check](https://docs.cloud.google.com/run/docs/securing/managing-access)
+enabled and adds no invocation grants. The viewer has an internet-reachable
+endpoint that requires authorization. Review inherited access before the trial.
+
+| Runtime | Initial settings |
+| --- | --- |
+| `suscine-web` | 0–2 instances, 1 CPU and 512 MiB each. Listens on port 8080 and checks Firestore at `/readyz` during startup. |
+| `suscine-worker` | One manual task, 1 CPU, 2 GiB, 15-minute timeout and zero retries. Uses the image's virtual display. |
+
+Provisioning does not execute the job. Both commands use the project's
+default Firestore database with separate runtime identities. Email and
+scheduling stay off. **Preview still collects and writes schedules** when
+confirmed alerts exist. For the first manual run, verify the database is
+empty and expect zero lookups. Check anonymous access is denied and verify
+the viewer with an authorized identity before the [controlled trial](../docs/architecture.md#how-to-validate-the-migration).

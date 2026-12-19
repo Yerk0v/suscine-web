@@ -28,7 +28,11 @@ resource "google_artifact_registry_repository_iam_member" "deployer" {
   member     = "serviceAccount:suscine-deployer@${var.project_id}.iam.gserviceaccount.com"
 }
 
+locals {
+  image = "${var.region}-docker.pkg.dev/${var.project_id}/${google_artifact_registry_repository.images.repository_id}/app"
+}
+
 output "image" {
   description = "Shared Docker image path without a tag or digest."
-  value       = "${var.region}-docker.pkg.dev/${var.project_id}/${google_artifact_registry_repository.images.repository_id}/app"
+  value       = local.image
 }

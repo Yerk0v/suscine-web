@@ -281,8 +281,9 @@ The [production root](../infra/README.md#production-image-repository)
 defines one Docker repository, a repository-level grant for the deployer
 and a [protected database](../infra/README.md#production-database).
 The [release workflow](releases.md#publish-a-release-image) can publish
-one image and output its digest. Both Cloud Run entry points will use
-that digest when rollout is implemented.
+one image and output its digest. The owner can supply that digest to
+[enable the private Cloud Run trial](../infra/README.md#private-cloud-run-trial)
+for both entry points. The workflow does not apply Terraform or start a job.
 Bootstrap also defines four service accounts and a disabled GitHub
 federation provider. Migrate state to the private,
 versioned bucket with [state locking](https://developer.hashicorp.com/terraform/language/backend/gcs).
