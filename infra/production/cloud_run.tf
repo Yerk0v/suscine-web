@@ -39,7 +39,28 @@ resource "google_cloud_run_v2_service" "viewer" {
     containers {
       image   = local.release_image
       command = ["suscine"]
-      args    = ["serve", "--bind", "0.0.0.0", "--firestore-project", var.project_id]
+      args    = concat(["serve", "--bind", "0.0.0.0", "--firestore-project", var.project_id], var.mail == null ? [] : ["--email"])
+
+      dynamic "env" {
+        for_each = local.mail_settings
+        content {
+          name  = env.key
+          value = env.value
+        }
+      }
+
+      dynamic "env" {
+        for_each = local.mail_versions
+        content {
+          name = env.key
+          value_source {
+            secret_key_ref {
+              secret  = google_secret_manager_secret.smtp[env.key].secret_id
+              version = env.value
+            }
+          }
+        }
+      }
 
       ports {
         container_port = 8080
@@ -62,7 +83,11 @@ resource "google_cloud_run_v2_service" "viewer" {
     }
   }
 
-  depends_on = [google_project_service.run, google_project_iam_member.runtime["web"]]
+  depends_on = [
+    google_project_service.run,
+    google_project_iam_member.runtime["web"],
+    google_secret_manager_secret_iam_member.viewer,
+  ]
 }
 
 resource "google_cloud_run_v2_job" "worker" {
@@ -84,7 +109,28 @@ resource "google_cloud_run_v2_job" "worker" {
       # Keep the image entrypoint so Chromium has a virtual display.
       containers {
         image = local.release_image
-        args  = ["worker", "--once", "--firestore-project", var.project_id]
+        args  = concat(["worker", "--once", "--firestore-project", var.project_id], var.mail == null ? [] : ["--send"])
+
+        dynamic "env" {
+          for_each = local.mail_settings
+          content {
+            name  = env.key
+            value = env.value
+          }
+        }
+
+        dynamic "env" {
+          for_each = local.mail_versions
+          content {
+            name = env.key
+            value_source {
+              secret_key_ref {
+                secret  = google_secret_manager_secret.smtp[env.key].secret_id
+                version = env.value
+              }
+            }
+          }
+        }
 
         resources {
           limits = { cpu = "1", memory = "2Gi" }
@@ -93,5 +139,9 @@ resource "google_cloud_run_v2_job" "worker" {
     }
   }
 
-  depends_on = [google_project_service.run, google_project_iam_member.runtime["worker"]]
+  depends_on = [
+    google_project_service.run,
+    google_project_iam_member.runtime["worker"],
+    google_secret_manager_secret_iam_member.worker,
+  ]
 }
