@@ -47,7 +47,7 @@ run "hourly_preview" {
       google_cloud_scheduler_job.worker[0].region == "southamerica-east1" &&
       google_cloud_scheduler_job.worker[0].schedule == "0 * * * *" &&
       google_cloud_scheduler_job.worker[0].time_zone == "Etc/UTC" &&
-      google_cloud_scheduler_job.worker[0].retry_config[0].retry_count == 0 &&
+      length(google_cloud_scheduler_job.worker[0].retry_config) == 0 &&
       google_cloud_scheduler_job.worker[0].http_target[0].http_method == "POST" &&
       google_cloud_scheduler_job.worker[0].http_target[0].uri == "https://run.googleapis.com/v2/projects/demo-cinema/locations/southamerica-west1/jobs/scin-prod-worker:run" &&
       google_cloud_scheduler_job.worker[0].http_target[0].oauth_token[0].service_account_email == "scin-prod-scheduler@demo-cinema.iam.gserviceaccount.com" &&
