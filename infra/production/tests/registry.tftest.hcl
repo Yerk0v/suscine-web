@@ -20,7 +20,7 @@ run "protected_release_images" {
   }
 
   assert {
-    condition     = output.image == "southamerica-west1-docker.pkg.dev/demo-cinema/suscine/app"
+    condition     = output.image == "southamerica-west1-docker.pkg.dev/demo-cinema/scin-prod/app"
     error_message = "Use the Santiago repository by default."
   }
 }
@@ -37,10 +37,10 @@ run "writer_follows_repository" {
     condition = (
       google_artifact_registry_repository_iam_member.deployer.project == "other-cinema" &&
       google_artifact_registry_repository_iam_member.deployer.location == "us-central1" &&
-      google_artifact_registry_repository_iam_member.deployer.repository == "suscine" &&
+      google_artifact_registry_repository_iam_member.deployer.repository == "scin-prod" &&
       google_artifact_registry_repository_iam_member.deployer.role == "roles/artifactregistry.writer" &&
-      google_artifact_registry_repository_iam_member.deployer.member == "serviceAccount:suscine-deployer@other-cinema.iam.gserviceaccount.com" &&
-      output.image == "us-central1-docker.pkg.dev/other-cinema/suscine/app"
+      google_artifact_registry_repository_iam_member.deployer.member == "serviceAccount:scin-prod-deployer@other-cinema.iam.gserviceaccount.com" &&
+      output.image == "us-central1-docker.pkg.dev/other-cinema/scin-prod/app"
     )
     error_message = "Keep the deployer, repository and image in the selected project and region."
   }

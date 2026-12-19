@@ -27,8 +27,8 @@ resource "google_project_service" "secrets" {
 
 resource "google_secret_manager_secret" "smtp" {
   for_each = var.image_digest == null ? {} : {
-    SMTP_USERNAME = "suscine-smtp-username"
-    SMTP_PASSWORD = "suscine-smtp-password"
+    SMTP_USERNAME = "${module.names.prefix}-smtp-username"
+    SMTP_PASSWORD = "${module.names.prefix}-smtp-password"
   }
   project             = var.project_id
   secret_id           = each.value
@@ -58,7 +58,7 @@ resource "google_secret_manager_secret_iam_member" "viewer" {
   project   = var.project_id
   secret_id = google_secret_manager_secret.smtp[each.key].secret_id
   role      = "roles/secretmanager.secretAccessor"
-  member    = "serviceAccount:suscine-web@${var.project_id}.iam.gserviceaccount.com"
+  member    = "serviceAccount:${module.names.identity}-web@${var.project_id}.iam.gserviceaccount.com"
 }
 
 resource "google_secret_manager_secret_iam_member" "worker" {
@@ -66,5 +66,5 @@ resource "google_secret_manager_secret_iam_member" "worker" {
   project   = var.project_id
   secret_id = google_secret_manager_secret.smtp[each.key].secret_id
   role      = "roles/secretmanager.secretAccessor"
-  member    = "serviceAccount:suscine-worker@${var.project_id}.iam.gserviceaccount.com"
+  member    = "serviceAccount:${module.names.identity}-worker@${var.project_id}.iam.gserviceaccount.com"
 }

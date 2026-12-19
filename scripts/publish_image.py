@@ -41,7 +41,7 @@ def smoke_test(image: str) -> None:
 
 def publish(image: str, tag: str, sha: str, token: str) -> str:
     if not re.fullmatch(
-        r"[a-z]+-[a-z]+[0-9]+-docker\.pkg\.dev/[a-z][a-z0-9-]{4,28}[a-z0-9]/suscine/app", image
+        r"[a-z]+-[a-z]+[0-9]+-docker\.pkg\.dev/[a-z][a-z0-9-]{4,28}[a-z0-9]/scin-prod/app", image
     ):
         raise ValueError("Expected the Suscine Artifact Registry image path")
     if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag) or not re.fullmatch(r"[0-9a-f]{40}", sha):

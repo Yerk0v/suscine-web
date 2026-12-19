@@ -36,7 +36,7 @@ run "limit_database_access" {
       toset(keys(google_project_iam_member.runtime)) == toset(["web", "worker"]) &&
       alltrue([for name, grant in google_project_iam_member.runtime :
         grant.project == "other-cinema" &&
-        grant.member == "serviceAccount:suscine-${name}@other-cinema.iam.gserviceaccount.com" &&
+        grant.member == "serviceAccount:scin-prod-${name}@other-cinema.iam.gserviceaccount.com" &&
         grant.role == "roles/datastore.user" &&
         one(grant.condition).expression == "resource.name == 'projects/other-cinema/databases/(default)'"
       ])
