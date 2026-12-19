@@ -12,7 +12,7 @@ share one bucket and keep separate state paths.
 | Root | GCS prefix | Purpose |
 | --- | --- | --- |
 | `infra/bootstrap` | `suscine/bootstrap` | State bucket, service accounts and federation |
-| `infra/production` | `suscine/production` | Artifact Registry and repository access |
+| `infra/production` | `suscine/production` | Artifact Registry, Firestore and application access |
 
 The prefixes separate Terraform operations. They do not grant or restrict
 access. Keep state access with the infrastructure owner. Keep mail passwords
@@ -45,7 +45,8 @@ The bootstrap configuration defines four accounts in the selected project.
 
 Bootstrap grants none of these accounts project roles, state access or
 permissions on application resources. The production root grants the
-deployer write access to the Suscine image repository. Keep the state
+deployer write access to the Suscine image repository and the viewer and
+worker access to the application database. Keep the state
 bucket and identity policy under owner control. A future Terraform workflow needs a separate identity.
 
 ### GitHub Workload Identity Federation
@@ -156,6 +157,23 @@ terraform -chdir=infra/production init -backend-config="bucket=$bucket"
 GCS supports state locking. Leave locking enabled and let ongoing operations
 finish before retrying a locked operation. Object versioning retains earlier
 state versions, which consume storage. Review retention as usage grows.
+
+## Production database
+
+The [database configuration](production/firestore.tf) enables the Firestore
+API and creates a Native mode database named `(default)` with deletion
+protection in [Santiago](https://docs.cloud.google.com/firestore/native/docs/locations)
+by default. Use a dedicated project. Before applying, check for an existing
+default database and confirm its location. If one exists, stop and review
+ownership, data and Terraform import options before proceeding.
+
+The plan also adds two [conditional IAM grants](https://docs.cloud.google.com/firestore/native/docs/manage-databases#configure_access_permissions_for_each_database).
+The viewer and worker each receive `roles/datastore.user` on this database.
+Both can read and write all application documents. The scheduler and deployer
+receive no database grant here. Check inherited permissions separately.
+Mock tests check the plan. Verify actual access with each runtime identity
+before enabling collection. See [storage selection](../docs/reference.md#firestore-storage)
+for the CLI and local tests.
 
 ## Production image repository
 

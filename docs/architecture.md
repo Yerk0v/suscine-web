@@ -146,7 +146,11 @@ The [tests](../tests/test_repository.py) exercise replay, cache revisions,
 worker state, private links, failure recovery and concurrent senders.
 SQLite remains the default for every CLI command.
 The local CLI process lock and SQLite cleanup command remain local concerns.
-The emulator exercises distributed collection using a Firestore lease.
+The [runtime](../src/suscine/runtime.py) opens one client per command when
+[Firestore is selected](reference.md#firestore-storage). Commands share
+`runs/production` in the project's default database or `runs/demo` on the
+emulator. The worker uses the database lease for collection and manual
+resumption. The viewer reads its venue directory from stored schedules.
 
 #### Local Firestore tests
 
@@ -155,7 +159,7 @@ The first run downloads the pinned Google Cloud CLI emulator image and the
 optional Firestore Python dependencies. The script starts a temporary
 container on a random loopback port and stops it on exit. It uses anonymous
 credentials, the synthetic project `demo-suscine` and a separate document
-namespace for each test. No database files or account credentials are mounted.
+namespace for each repository test. No database files or account credentials are mounted.
 
 [FirestoreSchedules](../src/suscine/firestore.py) implements only the schedule
 and event portion of the contract. A transaction reads the affected schedules
@@ -184,7 +188,7 @@ The emulator does not measure production latency or read costs.
 
 #### Firestore worker cycles
 
-Each emulator cycle tries to acquire a five-minute [lease](../src/suscine/firestore_worker.py)
+Each Firestore cycle tries to acquire a five-minute [lease](../src/suscine/firestore_worker.py)
 in the shared worker state document. Firestore transaction read times provide
 the clock. A second cycle exits before planning or opening a browser while
 the first lease is active. The owner renews before opening each browser
@@ -203,7 +207,7 @@ mail already in flight. Tests simulate both chains and never visit cinema sites.
 #### Firestore delivery and recovery
 
 [FirestoreStore](../src/suscine/firestore_delivery.py) combines both stores
-for emulator tests. Each notification pass reuses its active subscription
+for the viewer and worker. Each notification pass reuses its active subscription
 query results for matching and discards each snapshot as it is processed.
 Overlapping subscriptions share a receipt key for each recipient and event.
 
@@ -249,7 +253,7 @@ every 15 seconds for five open tabs would cost 198,000 document reads per
 hour. The local viewer shares a rendered public catalog across requests.
 It checks SQLite, picker and export file metadata before reuse and bypasses
 the cache when a SQLite journal or WAL is present. The protected API reads
-the feed independently. For Firestore, replace file metadata with a small
+the feed independently. Firestore uses a small
 catalog revision document. Measure reads in addition to latency.
 
 Before cutover, stop local writers and back up the two stores and worker
@@ -274,7 +278,8 @@ flowchart LR
 The [Terraform setup](../infra/README.md) defines the state bucket in
 `infra/bootstrap` and uses a separate state path for `infra/production`.
 The [production root](../infra/README.md#production-image-repository)
-defines one Docker repository and a repository-level grant for the deployer.
+defines one Docker repository, a repository-level grant for the deployer
+and a [protected database](../infra/README.md#production-database).
 The [release workflow](releases.md#publish-a-release-image) can publish
 one image and output its digest. Both Cloud Run entry points will use
 that digest when rollout is implemented.
