@@ -28,7 +28,7 @@ from suscine.limits import (
 from suscine.mail import Mail
 from suscine.notify import notify
 from suscine.repository import Repository, repository_for
-from suscine.storage import DEFAULT_DB
+from suscine.runtime import open_store, storage_options
 
 
 @dataclass(frozen=True, order=True)
@@ -206,7 +206,7 @@ def main(argv: list[str]) -> int:
     import fcntl
 
     parser = argparse.ArgumentParser(prog="suscine worker", description=__doc__)
-    parser.add_argument("--db", type=Path, default=DEFAULT_DB)
+    storage_options(parser)
     parser.add_argument("--port", type=int, default=8000, help="Viewer port for email links")
     parser.add_argument(
         "--interval", type=int, default=60, help="Minutes between runs (default 60)"
@@ -241,50 +241,62 @@ def main(argv: list[str]) -> int:
         parser.error("Use a positive interval, 1–14 days and a port between 1 and 65535")
     if args.plan and args.send:
         parser.error("--plan cannot be combined with --send")
-    database = args.db.resolve()
-    store = repository_for(database)
+    if args.firestore_project is not None and not (args.plan or args.once or args.resume):
+        parser.error("Firestore requires --plan, --once or --resume")
     try:
-        if args.plan:
-            jobs = plan(store, datetime.now(SANTIAGO).date(), args.days)
-            for chain, policy in store.load_worker_state():
-                reason = policy.reason(datetime.now(UTC)) or "ready"
-                log(f"chain={chain} status={reason} request_limit={args.max_requests}")
-            for job in jobs:
-                log(f"{job.day} {job.chain} {job.cinema!r} {job.slug or 'all movies'}")
-            log(f"lookups={len(jobs)}")
-            return 0
-        mail = Mail.load() if args.send else None
-        database.parent.mkdir(parents=True, exist_ok=True)
-        with database.with_suffix(".worker.lock").open("a") as lock:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                log("worker=already_running")
-                return 1
-            if args.resume:
-                state = store.load_worker_state()
-                policy = getattr(state, args.resume)
-                if policy.suspended:
-                    policy.suspended = False
-                    store.save_worker_state(state)
-                log(f"chain={args.resume} status={policy.reason(datetime.now(UTC)) or 'ready'}")
-                return 0
-            while True:
-                started = time.monotonic()
+        with open_store(args) as store:
+            if args.plan or args.firestore_project is not None:
+                return _run(args, store)
+            database = args.db.resolve()
+            database.parent.mkdir(parents=True, exist_ok=True)
+            with database.with_suffix(".worker.lock").open("a") as lock:
                 try:
-                    success = cycle(store, args.days, args.port, mail, args.max_requests)
-                except (ValueError, OSError) as exc:
-                    log(f"cycle=failed error={type(exc).__name__}")
-                    success = False
-                result = "ok" if success else "incomplete"
-                log(f"result={result} elapsed_seconds={time.monotonic() - started:.1f}")
-                if args.once:
-                    return 0 if success else 1
-                log(f"waiting_minutes={args.interval}")
-                time.sleep(args.interval * 60)
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    log("worker=already_running")
+                    return 1
+                return _run(args, store)
     except KeyboardInterrupt:
         log("worker=stopped")
         return 0
     except (ValueError, OSError) as exc:
         log(f"worker=failed error={type(exc).__name__}")
         return 1
+
+
+def _run(args: argparse.Namespace, store: Repository) -> int:
+    if args.plan:
+        jobs = plan(store, datetime.now(SANTIAGO).date(), args.days)
+        for chain, policy in store.load_worker_state():
+            reason = policy.reason(datetime.now(UTC)) or "ready"
+            log(f"chain={chain} status={reason} request_limit={args.max_requests}")
+        for job in jobs:
+            log(f"{job.day} {job.chain} {job.cinema!r} {job.slug or 'all movies'}")
+        log(f"lookups={len(jobs)}")
+        return 0
+    mail = Mail.load() if args.send else None
+    if args.resume:
+        with store.worker_session() as session:
+            if session is None:
+                log("worker=already_running")
+                return 1
+            state = session.load_worker_state()
+            policy = getattr(state, args.resume)
+            if policy.suspended:
+                policy.suspended = False
+                session.save_worker_state(state)
+            log(f"chain={args.resume} status={policy.reason(datetime.now(UTC)) or 'ready'}")
+            return 0
+    while True:
+        started = time.monotonic()
+        try:
+            success = cycle(store, args.days, args.port, mail, args.max_requests)
+        except (ValueError, OSError) as exc:
+            log(f"cycle=failed error={type(exc).__name__}")
+            success = False
+        result = "ok" if success else "incomplete"
+        log(f"result={result} elapsed_seconds={time.monotonic() - started:.1f}")
+        if args.once:
+            return 0 if success else 1
+        log(f"waiting_minutes={args.interval}")
+        time.sleep(args.interval * 60)

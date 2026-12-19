@@ -1,6 +1,6 @@
 [project]
 name = "suscine"
-version = "0.3.0"
+version = "0.4.0"
 description = "Track Cinemark and Cinépolis showtimes in Chile and send email alerts"
 requires-python = ">=3.12,<3.13"
 dependencies = [

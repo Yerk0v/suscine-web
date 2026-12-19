@@ -146,7 +146,11 @@ The [tests](../tests/test_repository.py) exercise replay, cache revisions,
 worker state, private links, failure recovery and concurrent senders.
 SQLite remains the default for every CLI command.
 The local CLI process lock and SQLite cleanup command remain local concerns.
-The emulator exercises distributed collection using a Firestore lease.
+The [runtime](../src/suscine/runtime.py) opens one client per command when
+[Firestore is selected](reference.md#firestore-storage). Commands share
+`runs/production` in the project's default database or `runs/demo` on the
+emulator. The worker uses the database lease for collection and manual
+resumption. The viewer reads its venue directory from stored schedules.
 
 #### Local Firestore tests
 
@@ -155,7 +159,7 @@ The first run downloads the pinned Google Cloud CLI emulator image and the
 optional Firestore Python dependencies. The script starts a temporary
 container on a random loopback port and stops it on exit. It uses anonymous
 credentials, the synthetic project `demo-suscine` and a separate document
-namespace for each test. No database files or account credentials are mounted.
+namespace for each repository test. No database files or account credentials are mounted.
 
 [FirestoreSchedules](../src/suscine/firestore.py) implements only the schedule
 and event portion of the contract. A transaction reads the affected schedules
@@ -184,7 +188,7 @@ The emulator does not measure production latency or read costs.
 
 #### Firestore worker cycles
 
-Each emulator cycle tries to acquire a five-minute [lease](../src/suscine/firestore_worker.py)
+Each Firestore cycle tries to acquire a five-minute [lease](../src/suscine/firestore_worker.py)
 in the shared worker state document. Firestore transaction read times provide
 the clock. A second cycle exits before planning or opening a browser while
 the first lease is active. The owner renews before opening each browser
@@ -203,7 +207,7 @@ mail already in flight. Tests simulate both chains and never visit cinema sites.
 #### Firestore delivery and recovery
 
 [FirestoreStore](../src/suscine/firestore_delivery.py) combines both stores
-for emulator tests. Each notification pass reuses its active subscription
+for the viewer and worker. Each notification pass reuses its active subscription
 query results for matching and discards each snapshot as it is processed.
 Overlapping subscriptions share a receipt key for each recipient and event.
 
@@ -249,7 +253,7 @@ every 15 seconds for five open tabs would cost 198,000 document reads per
 hour. The local viewer shares a rendered public catalog across requests.
 It checks SQLite, picker and export file metadata before reuse and bypasses
 the cache when a SQLite journal or WAL is present. The protected API reads
-the feed independently. For Firestore, replace file metadata with a small
+the feed independently. Firestore uses a small
 catalog revision document. Measure reads in addition to latency.
 
 Before cutover, stop local writers and back up the two stores and worker
@@ -271,14 +275,25 @@ flowchart LR
     Deploy --> Run[Cloud Run service and job]
 ```
 
-Use two Terraform roots. Bootstrap the state bucket, federation provider
-and initial IAM in `infra/bootstrap`. Migrate bootstrap state to the private,
+The [Terraform setup](../infra/README.md) defines the state bucket in
+`infra/bootstrap` and uses a separate state path for `infra/production`.
+The [production root](../infra/README.md#production-image-repository)
+defines one Docker repository, a repository-level grant for the deployer
+and a [protected database](../infra/README.md#production-database).
+The [release workflow](releases.md#publish-a-release-image) can publish
+one image and output its digest. The owner can supply that digest to
+[enable the private Cloud Run trial](../infra/README.md#private-cloud-run-trial)
+for both entry points. The workflow does not apply Terraform or start a job.
+Bootstrap also defines four service accounts and a disabled GitHub
+federation provider. Migrate state to the private,
 versioned bucket with [state locking](https://developer.hashicorp.com/terraform/language/backend/gcs).
 Manage application resources in `infra/production` under a separate state
-prefix. Keep privileged Terraform changes owner-reviewed. Terraform should
-manage secret containers. Add secret values outside Git and Terraform state.
+prefix. Keep privileged Terraform changes owner-reviewed. Terraform manages
+[empty SMTP secrets and a paused schedule](../infra/README.md#email-and-scheduling).
+Add secret values outside Git and Terraform state. Only the hourly trigger
+uses São Paulo. It calls the worker in the selected application region.
 
-| Proposed identity | Access boundary |
+| Bootstrap identity | Planned resource access |
 | --- | --- |
 | `suscine-deployer` | Push images to one repository, update the service and job and act as their runtime accounts |
 | `suscine-web` | Read the catalog, manage alerts and access required confirmation secrets |
@@ -289,10 +304,11 @@ Use [Workload Identity Federation](https://docs.cloud.google.com/iam/docs/worklo
 with GitHub OIDC and short-lived service account credentials. Restrict trust
 to the numeric repository and owner IDs, reviewed release refs and the
 production environment. Keep identity-token permissions out of PR checks.
-Make the release workflow verify the tag belongs to reviewed `main` history,
-build once, publish by digest and wait for owner approval before rollout.
-Record previous digests for rollback. Use a separate trusted Terraform
-workflow for plans and approved changes. Only CI exists today.
+The publisher checks the tag against first-parent `main` history and waits
+for owner approval before accessing the registry. Record previous digests
+for rollback. Terraform plans and applies remain owner-managed. The
+[activation checklist](../infra/README.md#github-workload-identity-federation)
+covers the required GitHub protections and the owner-managed switch.
 
 ## How to validate the migration
 

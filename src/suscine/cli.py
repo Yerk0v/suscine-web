@@ -18,6 +18,7 @@ from suscine.diff import compare, load_capture, parse_capture
 from suscine.mail import Mail
 from suscine.rendered import ORIGIN, Picker, rendered_screenings
 from suscine.repository import repository_for
+from suscine.runtime import open_store, storage_options
 from suscine.storage import DEFAULT_DB
 
 
@@ -198,14 +199,15 @@ def main() -> int:
         from suscine.notify import notify
 
         parser = argparse.ArgumentParser(prog="suscine notify")
-        parser.add_argument("--db", type=Path, default=DEFAULT_DB)
+        storage_options(parser)
         parser.add_argument("--port", type=int, default=8000)
         parser.add_argument("--send", action="store_true", help="Deliver matches via Gmail")
         args = parser.parse_args(sys.argv[2:])
         if not 1 <= args.port <= 65535:
             parser.error("--port must be between 1 and 65535")
         try:
-            count = notify(args.db, args.port, Mail.load() if args.send else None)
+            with open_store(args) as store:
+                count = notify(store, args.port, Mail.load() if args.send else None)
         except (OSError, ValueError) as exc:
             print(f"Cannot process alerts ({type(exc).__name__})", file=sys.stderr)
             return 1
@@ -216,7 +218,7 @@ def main() -> int:
         from suscine.server import serve
 
         parser = argparse.ArgumentParser(prog="suscine serve", description="Local schedule viewer")
-        parser.add_argument("--db", type=Path, default=DEFAULT_DB)
+        storage_options(parser)
         parser.add_argument("--port", type=int, default=os.getenv("PORT", "8000"))
         parser.add_argument("--bind", choices=["127.0.0.1", "0.0.0.0"], default="127.0.0.1")
         parser.add_argument("--email", action="store_true", help="Send Gmail confirmations")
@@ -233,14 +235,15 @@ def main() -> int:
             parser.error("--port must be between 1 and 65535")
         try:
             password = os.environ.get("SUSCINE_PASSWORD")
-            serve(
-                args.db,
-                args.port,
-                password,
-                args.cinepolis,
-                Mail.load() if args.email else None,
-                bind=args.bind,
-            )
+            with open_store(args) as store:
+                serve(
+                    store,
+                    args.port,
+                    password,
+                    args.cinepolis,
+                    Mail.load() if args.email else None,
+                    bind=args.bind,
+                )
         except (ValueError, OSError) as exc:
             print(f"Cannot start local server: {exc}", file=sys.stderr)
             return 1
@@ -249,13 +252,13 @@ def main() -> int:
     if sys.argv[1:2] == ["store"]:
         parser = argparse.ArgumentParser(prog="suscine store", description="Save browser captures")
         parser.add_argument("exports", nargs="+", type=Path)
-        parser.add_argument("--db", type=Path, default=DEFAULT_DB)
+        storage_options(parser)
         args = parser.parse_args(sys.argv[2:])
         try:
             captures = sorted((load_capture(path) for path in args.exports), key=lambda c: c[2])
-            store = repository_for(args.db)
-            for capture in captures:
-                print(json.dumps(store.save_capture(*capture), ensure_ascii=False))
+            with open_store(args) as store:
+                for capture in captures:
+                    print(json.dumps(store.save_capture(*capture), ensure_ascii=False))
         except (ValueError, OSError) as exc:
             print(f"Error: {exc}", file=sys.stderr)
             return 1
