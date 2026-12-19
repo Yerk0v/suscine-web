@@ -24,6 +24,23 @@ HTTP logs include status codes and aggregate schedule counts. Keep logs
 private. If debugging, omit request bodies, addresses, authorization headers,
 management tokens and full request targets.
 
+## Check the private Cloud Run viewer
+
+With an authorized Google Cloud CLI account, start a temporary local proxy.
+
+```bash
+gcloud run services proxy scin-prod-web --project=suscine-side-project --region=southamerica-west1 --port=8085
+```
+
+Open [the viewer](http://127.0.0.1:8085/) or check
+[readiness](http://127.0.0.1:8085/readyz) in another tab. The proxy uses
+your signed-in account. Stop it with Ctrl+C after testing.
+
+The v0.4.0 trial returned HTTP 404 for `/healthz` through the Cloud Run URL.
+Use `/readyz` for the deployed service. It reads the Firestore catalog
+revision and accepts an empty database. An empty catalog shows
+“Aún no hay funciones guardadas.” The endpoint does not test worker access.
+
 ## Before any external rollout
 
 1. Keep the viewer local until the target supports persistent state. A
