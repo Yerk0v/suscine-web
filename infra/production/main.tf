@@ -10,7 +10,7 @@ variable "project_id" {
 }
 
 variable "region" {
-  description = "Region for the Docker repository and future Cloud Run resources."
+  description = "Region for Artifact Registry, Firestore and Cloud Run."
   type        = string
   default     = "southamerica-west1"
   nullable    = false
