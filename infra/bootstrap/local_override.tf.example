@@ -1,0 +1,4 @@
+# First initialization only, before the state bucket exists.
+terraform {
+  backend "local" {}
+}

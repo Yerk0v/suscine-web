@@ -1,4 +1,4 @@
-"""Firestore delivery claims for the local emulator."""
+"""Firestore delivery claims."""
 
 from contextlib import contextmanager
 from copy import copy
@@ -18,7 +18,7 @@ CLAIM_DURATION = timedelta(minutes=5)
 
 
 class FirestoreStore(FirestoreSchedules):
-    """Combine schedule and subscription storage in one emulator namespace."""
+    """Combine schedule and subscription storage in one namespace."""
 
     def __init__(self, client: firestore.Client, namespace: str):
         super().__init__(client, namespace)
@@ -64,6 +64,9 @@ class FirestoreStore(FirestoreSchedules):
 
     def confirmed_alerts(self) -> list[Subscription]:
         return self.alerts.confirmed_alerts()
+
+    def saved_venues(self) -> dict[str, list[str]]:
+        return {chain: sorted(names) for chain, names in self.monitored_venues().items()}
 
     def monitored_venues(self) -> dict[str, set[str]]:
         venues = {"cinemark": set(), "cinepolis": set()}

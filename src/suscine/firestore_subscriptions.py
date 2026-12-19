@@ -1,4 +1,4 @@
-"""Account-free subscriptions for the local Firestore emulator."""
+"""Account-free subscriptions in Firestore."""
 
 import re
 import secrets
