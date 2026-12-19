@@ -116,6 +116,8 @@ update Cloud Run or start collection. Continue using the release checklist above
    | `SUSCINE_IMAGE` | Production output `image`, without a tag or digest |
 
 4. Review and apply the bootstrap switch `enable_github_deployments=true`.
+   Keep passing `-var=enable_github_deployments=true` on later bootstrap
+   plans while publishing is enabled. The default disables federation.
    Set the **repository variable** `SUSCINE_PUBLISH_IMAGES` to `true` last.
    The verification job reads this switch before entering the environment.
    Leave it unset during development.
@@ -149,7 +151,7 @@ through bootstrap to revoke future impersonation.
 | 0.1.0 | Local two-chain MVP and CI |
 | 0.2.0 | Synthetic benchmarks, catalog caching and storage contracts |
 | 0.3.0 | Firestore adapter and emulator parity |
-| 0.4.0 | Terraform, Workload Identity Federation and approved deployments |
+| 0.4.0 | Firestore runtime, Terraform and approved image publishing |
 | 0.5.0 | First controlled cloud trial |
 | 0.6.0 | Operational monitoring and recovery drills |
 | 1.0.0 | Stable public contract after release candidate validation |

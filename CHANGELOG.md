@@ -1,5 +1,41 @@
 # Changelog
 
+## [0.4.0](https://github.com/Yerk0v/suscine-web/releases/tag/v0.4.0) · 2026-12-19
+
+### Changes
+
+- Select [Firestore storage](docs/reference.md#firestore-storage) with
+  `--firestore-project` for `serve`, `store`, `worker` and `notify`. The
+  Docker image includes the Firestore client. SQLite remains the default.
+- Define [Google Cloud infrastructure](infra/README.md) with Terraform.
+  Use separate development and production projects, versioned remote
+  state, a protected database and an immutable image repository.
+- Publish a tested image through [GitHub Actions](docs/releases.md#publish-a-release-image)
+  after tag CI and owner approval. Workload Identity Federation provides
+  short-lived credentials. The workflow leaves Terraform under owner control.
+
+### Limits
+
+Publishing an image does not deploy Cloud Run or start collection. The
+private viewer and single-cycle worker require an explicit image digest.
+Email and scheduling are separate opt-ins. Preview mode can still collect
+and write schedules. A controlled cloud trial is pending.
+
+### Upgrade and rollback
+
+Local users can rebuild the image or run `uv sync --locked --inexact`.
+Existing SQLite data and alert links need no migration. For Firestore,
+use `uv run --extra firestore suscine` or the Docker image. Test with
+`scripts/test-firestore.sh` first. Firestore workers require `--plan`,
+`--once` or `--resume`. SQLite data is not copied automatically.
+
+To roll back locally, stop the viewer and worker, back up both SQLite
+databases and the worker state, then restore the `v0.3.0` application
+with the same data directory. That version cannot serve Firestore data.
+Before switching stores, stop all writers and reconcile alert links and
+delivery history. Follow the [state migration guide](infra/README.md#move-the-original-production-state)
+for existing cloud installations with the original bucket.
+
 ## [0.3.0](https://github.com/Yerk0v/suscine-web/releases/tag/v0.3.0) · 2026-12-18
 
 ### Changes
