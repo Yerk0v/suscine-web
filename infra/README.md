@@ -81,6 +81,41 @@ deployer. The `github_provider` and `service_accounts` outputs identify the
 provider and accounts for the workflow. Setting the variable back to false
 and applying disables the provider and removes the binding.
 
+## Before the first cloud plan
+
+Use a dedicated [Google Cloud project](https://console.cloud.google.com/projectcreate).
+Record its project ID separately from its display name and numeric project
+number. Check the intended billing account before linking it.
+
+1. In [Billing budgets](https://console.cloud.google.com/billing/budgets),
+   scope a monthly budget to this project. Start with US$10 or the equivalent
+   in your billing currency. Set actual-spend alerts at 25%, 50%, 75%, 90%
+   and 100%. Check who receives the alerts and how credits affect them.
+   [Budget alerts](https://docs.cloud.google.com/billing/docs/how-to/budgets)
+   can be delayed and do not stop spending.
+2. Review the chosen region and check that Service Usage and Cloud Storage
+   are enabled. Confirm this project has no existing Suscine state or
+   conflicting default Firestore database.
+3. Install Terraform and the [Google Cloud CLI](https://docs.cloud.google.com/sdk/docs/install-sdk).
+   Sign in as the owner for both CLI commands and Terraform. Run from the
+   repository root, replacing the sample ID with the actual project ID.
+
+```bash
+export TF_VAR_project_id="your-project-id"
+gcloud auth login
+gcloud auth application-default login
+scripts/check-bootstrap.sh
+```
+
+The [read-only check](../scripts/check-bootstrap.sh) displays the active
+CLI account and target project. It verifies that Terraform's Application
+Default Credentials can produce a token, checks project status, billing
+and required APIs, and looks for the expected state bucket in this project.
+It cannot verify that both identities match, prove write permissions, check
+your budget or guarantee global bucket name availability. If the bucket
+exists, inspect [existing state](#existing-bucket-or-another-checkout)
+before making changes. No infrastructure is created by this check.
+
 ## First cloud setup for the owner
 
 **The following steps create billable storage when applied.** Use them once
@@ -94,13 +129,10 @@ Changing its name or location later can require replacement.
 
 The [GCS backend](https://developer.hashicorp.com/terraform/language/backend/gcs)
 requires an existing bucket. Start with local state only when there is no
-existing Suscine bootstrap state. Use a clean checkout, install the Google
-Cloud CLI and authenticate with your owner account using Application Default
-Credentials. Keep the same shell for the following steps.
+existing Suscine bootstrap state. Use a clean checkout and keep the same shell
+from the [project checks](#before-the-first-cloud-plan).
 
 ```bash
-gcloud auth application-default login
-export TF_VAR_project_id="your-project-id"
 cd infra/bootstrap
 cp local_override.tf.example local_override.tf
 terraform init -lockfile=readonly
