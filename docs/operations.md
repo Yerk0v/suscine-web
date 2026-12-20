@@ -24,6 +24,39 @@ HTTP logs include status codes and aggregate schedule counts. Keep logs
 private. If debugging, omit request bodies, addresses, authorization headers,
 management tokens and full request targets.
 
+## Check the private Cloud Run viewer
+
+With an authorized Google Cloud CLI account, start a temporary local proxy.
+
+```bash
+gcloud run services proxy scin-prod-web --project=suscine-side-project --region=southamerica-west1 --port=8085
+```
+
+Open [the viewer](http://127.0.0.1:8085/) or check
+[readiness](http://127.0.0.1:8085/readyz) in another tab. The proxy uses
+your signed-in account. Stop it with Ctrl+C after testing.
+
+The v0.4.0 trial returned HTTP 404 for `/healthz` through the Cloud Run URL.
+Use `/readyz` for the deployed service. It reads the Firestore catalog
+revision and accepts an empty database. An empty catalog shows
+“Aún no hay funciones guardadas.” The endpoint does not test worker access.
+
+### Troubleshoot access
+
+- A browser opening the private `run.app` address without an identity token
+  can get HTTP 403. Open the loopback proxy above and check `/readyz`.
+- For HTTP 503, check the revision startup logs and billing status. A
+  ready revision alone does not confirm that requests are getting through.
+- A worker log such as `chain=cinepolis http=403 host=assets.cinepolis.com resource=script`
+  describes a response from a cinema site during collection. This example
+  is synthetic. The worker records the hostname and browser resource type
+  without recording paths, query strings, request headers or response bodies.
+  A blocked subresource can prevent the schedule from appearing and lead
+  to a later selector timeout. Check the HTTP error before changing selectors.
+- A local success and cloud failure alone cannot identify an IP restriction.
+  Keep the affected chain stopped while investigating. Check provider
+  permissions before resuming. See [worker limits](reference.md#local-worker).
+
 ## Before any external rollout
 
 1. Keep the viewer local until the target supports persistent state. A

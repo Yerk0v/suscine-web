@@ -40,10 +40,7 @@ resource "google_cloud_scheduler_job" "worker" {
   time_zone = "Etc/UTC"
   paused    = !var.enable_schedule
 
-  retry_config {
-    retry_count = 0
-  }
-
+  # Scheduler omits a zero-only retry_config on read. Its default is no retries.
   http_target {
     http_method = "POST"
     uri         = "https://run.googleapis.com/v2/projects/${var.project_id}/locations/${var.region}/jobs/${google_cloud_run_v2_job.worker[0].name}:run"

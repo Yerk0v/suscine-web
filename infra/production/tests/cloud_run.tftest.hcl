@@ -6,6 +6,9 @@ variables {
 
 run "skip_cloud_run_before_publication" {
   command = plan
+  variables {
+    image_digest = null
+  }
 
   assert {
     condition = (
