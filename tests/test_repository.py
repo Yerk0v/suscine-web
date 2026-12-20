@@ -128,6 +128,33 @@ def test_competing_senders_share_one_receipt(alert_store):
     mail.send.assert_called_once()
 
 
+@pytest.mark.parametrize("fail_on", [1, 2], ids=["claim", "receipt"])
+def test_aborted_delivery_transaction_does_not_repeat_email(firestore_store, fail_on):
+    from google.api_core.exceptions import Aborted
+
+    store = firestore_store
+    confirm(store)
+    save(store)
+    save(store, "18:00")
+    mail = Mock()
+    transaction = store.client.transaction
+
+    def abort(*args):
+        raise ValueError("Exhausted attempts") from Aborted("Lock timeout")
+
+    def contend():
+        tx = transaction()
+        if calls.call_count == fail_on:
+            tx.get_all = abort
+        return tx
+
+    with patch.object(store.client, "transaction", side_effect=contend) as calls:
+        assert notify(store, 8000, mail) == 1
+        assert calls.call_count == 3
+    assert notify(store, 8000, mail) == 0
+    mail.send.assert_called_once()
+
+
 def test_worker_state_survives_fresh_read(alert_store):
     with alert_store.worker_session() as store:
         state = store.load_worker_state()
