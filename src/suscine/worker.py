@@ -179,9 +179,14 @@ def _collect(store: Repository, days: int, port: int, mail: Mail | None, max_req
                     f"error={type(error).__name__}"
                 )
                 if isinstance(error, AccessBlocked):
-                    if error.response_summary:
-                        log(f"chain={chain} {error.response_summary}")
-                    policy.restrict(error, datetime.now(UTC))
+                    restrictions = [error]
+                    if budget.rate_limit is not None and budget.rate_limit is not error:
+                        restrictions.append(budget.rate_limit)
+                    now = datetime.now(UTC)
+                    for restriction in restrictions:
+                        if restriction.response_summary:
+                            log(f"chain={chain} {restriction.response_summary}")
+                        policy.restrict(restriction, now)
                     log(f"chain={chain} reason={policy.reason(datetime.now(UTC))}")
                     break
                 if isinstance(error, BudgetExceeded):
