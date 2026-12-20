@@ -274,6 +274,38 @@ def test_concurrent_duplicate_subscription_sends_once(alert_store):
     mail.send.assert_called_once()
 
 
+def test_signup_retries_aborted_commit_before_sending(firestore_store):
+    from google.api_core.exceptions import Aborted
+
+    alerts = firestore_store.alerts
+    manage = alerts._manage
+    mail = Mock()
+
+    def race(tx, *args):
+        if calls.call_count == 1:
+            raise ValueError("Exhausted attempts") from Aborted("Lock timeout")
+        return manage(tx, *args)
+
+    with patch.object(alerts, "_manage", side_effect=race) as calls:
+        result = firestore_store.change_alert("POST", "", WATCH, mail)
+    first, second = calls.call_args_list
+    assert first.args[0] is not second.args[0]
+    assert first.args[1:] == second.args[1:]
+    mail.send.assert_called_once()
+    assert firestore_store.change_alert("GET", result["token"], None)
+
+
+def test_persistent_signup_contention_is_unavailable(firestore_store):
+    from google.api_core.exceptions import Aborted
+
+    mail = Mock()
+    with patch.object(firestore_store.alerts, "_manage", side_effect=Aborted("Busy")) as calls:
+        with pytest.raises(OSError):
+            firestore_store.change_alert("POST", "", WATCH, mail)
+    assert calls.call_count == 2
+    mail.send.assert_not_called()
+
+
 def test_failed_confirmation_can_retry(alert_store):
     mail = Mock()
     mail.send.side_effect = OSError("Simulated failure")

@@ -1,5 +1,34 @@
 # Changelog
 
+## [0.4.1](https://github.com/Yerk0v/suscine-web/releases/tag/v0.4.1) · 2026-12-19
+
+### Changes
+
+- Report the HTTP status, hostname and browser resource type when the
+  worker encounters a cinema's 403 or 429 response. Preserve the first
+  403 even if other requests finish later. The diagnostic omits URL paths,
+  query strings, headers and response bodies.
+- Retry a Firestore signup once in a fresh transaction after a lock
+  conflict exhausts the initial attempt. Keep confirmation email outside
+  the retry. Persistent contention returns HTTP 503.
+- Use Cloud Scheduler's default of zero retries so Terraform no longer
+  proposes adding an empty retry configuration on every plan.
+- Document [private viewer access and troubleshooting](docs/operations.md#check-the-private-cloud-run-viewer).
+
+### Limits
+
+These diagnostics apply to future worker runs. They cannot recover the
+blocked request from the earlier Cinépolis trial or establish why it was
+denied. Existing suspensions and cooldowns still apply.
+
+### Upgrade and rollback
+
+No data migration is required. Stop local processes before rebuilding the
+image or running `uv sync --locked --inexact`. To roll back locally, repeat
+with `v0.4.0`. For Cloud Run, review a Terraform plan with the new image
+digest for both runtimes. To roll back, restore the previous digest while
+keeping the same Firestore data and worker state.
+
 ## [0.4.0](https://github.com/Yerk0v/suscine-web/releases/tag/v0.4.0) · 2026-12-19
 
 ### Changes
