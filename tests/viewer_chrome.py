@@ -265,3 +265,29 @@ def test_paused_chain_keeps_cancellation_available(tmp_path, monkeypatch):
         finally:
             server.shutdown()
             thread.join()
+
+
+def test_cloud_catalog_without_mail(tmp_path):
+    from wsgiref.simple_server import make_server
+
+    from suscine.server import cloud_app
+
+    server = make_server("127.0.0.1", 0, cloud_app(tmp_path / "test.db", []))
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 320, "height": 568}, locale="es-CL")
+            page.route("**/cartelera.json", lambda route: route.fulfill(json=[MOVIE]))
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.click(".poster", timeout=5000)
+            expect(page.locator("#email")).to_be_hidden()
+            expect(page.locator("#save")).to_be_hidden()
+            expect(page.locator("#times")).to_contain_text("18:00")
+            expect(page.locator("#mailHint")).to_contain_text("en pausa")
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)

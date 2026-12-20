@@ -6,7 +6,7 @@ from urllib.request import urlopen
 
 
 def main() -> None:
-    with Popen(["suscine", "serve", "--bind", "0.0.0.0", "--port", "8080"]) as server:
+    with Popen(["suscine", "serve", "--cloud", "--bind", "0.0.0.0", "--port", "8080"]) as server:
         try:
             for _ in range(50):
                 if server.poll() is not None:

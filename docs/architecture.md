@@ -111,10 +111,13 @@ flowchart TB
     Registry -->|Same digest| Job
 ```
 
-- **Viewer** serves the UI and API. Start with zero minimum instances and
+- **Viewer** serves the catalog and token-based alert routes through Waitress. Start with zero minimum instances and
   a maximum of two. Use the same trusted HTTPS origin for both senders.
-  Replace the local HTTP serving setup before public exposure. Resolve
-  process-local JWT signing before enabling the optional API across replicas.
+  Cloud Run always uses `serve --cloud`, even during private validation.
+  It excludes the local JWT API and blocks new alerts while mail is off.
+  Follow the [two-stage rollout](../infra/README.md#public-https-viewer)
+  before sharing links. Keep the optional API local while its signing key
+  is process-specific.
 - **Worker** starts in `worker --plan` mode. With
   [dedicated egress](../infra/README.md#dedicated-worker-egress) enabled,
   it runs one cycle with `worker --once`. Start with delivery
