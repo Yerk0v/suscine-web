@@ -106,7 +106,7 @@ def subscription_api(alert_store):
     from suscine.server import local_server
 
     mail = Mock()
-    catalog = [{"title": WATCH.title, "url": WATCH.url}]
+    catalog = [{"chain": WATCH.chain, "title": WATCH.title, "url": WATCH.url}]
     with (
         patch("suscine.server.read_feed", return_value=catalog),
         local_server(alert_store, 0, None, [], mail) as server,

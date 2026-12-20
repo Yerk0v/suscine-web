@@ -147,7 +147,7 @@ def test_rejects_expired_or_incomplete_tokens():
         assert not AUTH.accepts("Bearer " + jwt.encode(claims, AUTH.key, algorithm="HS256"))
 
 
-def test_cinepolis_feed_preserves_sessions_and_checks_scope(tmp_path):
+def test_cinepolis_feed_preserves_sessions_and_checks_scope(tmp_path, monkeypatch):
     db = tmp_path / "missing.db"
     path = tmp_path / "capture.json"
     row = {
@@ -208,6 +208,12 @@ def test_cinepolis_feed_preserves_sessions_and_checks_scope(tmp_path):
     assert first["url"] != second["url"]
     status, _, public = request(db, "/cartelera.json", authorization="", exports=(path,), auth=None)
     assert status == 200 and len(json.loads(public)) == 2
+    with monkeypatch.context() as env:
+        env.setenv("SUSCINE_ENABLE_CINEPOLIS", "false")
+        assert json.loads(feed()[2]) == [first]
+        assert json.loads(request(db, "/cartelera.json", exports=(path,))[2]) == [first]
+        (tmp_path / "cinepolis.venues.json").write_text('["La Reina"]')
+        assert json.loads(request(db, "/cines.json")[2]) == {}
     assert request(db, "/api/token", "POST", BASIC, auth=None)[0] == 403
     assert request(db, "/api/schedules", authorization="", auth=None)[0] == 401
     poster = "https://pimcore-content.cinepolis.com/assets/Chile/Tickets/Movies/Test/Es/720.jpg"
@@ -234,7 +240,7 @@ def test_cinepolis_feed_preserves_sessions_and_checks_scope(tmp_path):
     assert feed()[0] == 503
 
 
-def test_account_free_subscription_lifecycle(tmp_path):
+def test_account_free_subscription_lifecycle(tmp_path, monkeypatch):
     db = tmp_path / "test.db"
     watch = {
         "chain": "cinepolis",
@@ -278,6 +284,13 @@ def test_account_free_subscription_lifecycle(tmp_path):
     assert send("POST", data=watch | {"cinemas": ["Sur", "Norte"]})[0] == 409
     second = send("POST", data=watch | {"format": "3D"})[1]["token"]
     assert token != second
+    with monkeypatch.context() as env:
+        env.setenv("SUSCINE_ENABLE_CINEPOLIS", "false")
+        assert send("GET", token) == (200, watch | {"paused": True})
+        assert send("PUT", token, watch)[0] == 403
+        other = watch | {"chain": "cinemark", "url": "https://www.cinemark.cl/pelicula/example"}
+        assert send("PUT", token, other)[0] == 403
+        assert send("POST", data=watch)[0] == 403
     for other in ["", "a" * 43]:
         assert send("GET", other)[0] == 404
         assert send("PUT", other, watch)[0] == 404
@@ -286,6 +299,7 @@ def test_account_free_subscription_lifecycle(tmp_path):
     updated = watch | {"mode": "range", "from": "2026-12-01", "to": "2026-12-14"}
     assert send("PUT", token, updated)[1]["token"] == token
     assert send("GET", token) == (200, updated)
+    monkeypatch.setenv("SUSCINE_ENABLE_CINEPOLIS", "false")
     assert send("DELETE", token)[0] == 200
     assert send("GET", token)[0] == 404
     assert send("GET", second)[1]["format"] == "3D"

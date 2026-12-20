@@ -65,6 +65,24 @@ revision and accepts an empty database. An empty catalog shows
   Keep the affected chain stopped while investigating. Check provider
   permissions before resuming. See [worker limits](reference.md#local-worker).
 
+## Run with one cinema chain
+
+Local processes enable both chains by default. Set
+`SUSCINE_ENABLE_CINEMARK` and `SUSCINE_ENABLE_CINEPOLIS` to `true` or
+`false` in the same environment for `serve`, `worker` and `notify`.
+Restart each process after changing the flags. To preview Cinemark alone
+without collecting schedules or sending mail, use the worker plan.
+
+```bash
+SUSCINE_ENABLE_CINEPOLIS=false uv run suscine worker --plan
+```
+
+The plan should show `chain=cinepolis status=disabled`. A disabled chain
+stays hidden from the catalog and venue directory. Its saved subscriptions
+remain available for viewing and cancellation. The flags do not change
+standalone extraction or import commands.
+See [production chain settings](../infra/README.md#cinema-chains).
+
 ## Before any external rollout
 
 1. Keep the viewer local until the target supports persistent state. A

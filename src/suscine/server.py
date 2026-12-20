@@ -13,6 +13,7 @@ from suscine.auth import LIFETIME, Auth
 from suscine.feed import read_feed
 from suscine.mail import Mail
 from suscine.repository import Repository, repository_for
+from suscine.runtime import enabled_chains
 from suscine.subscriptions import ConfirmationLimit, DuplicateAlert, Subscription
 
 TEMPLATE = Path(__file__).with_name("template.html")
@@ -56,10 +57,14 @@ class PublicCatalog:
 
     def __init__(self, database: Path | Repository, exports: list[Path]):
         self.store = repository_for(database)
-        self.exports = exports
+        self.chains = enabled_chains()
+        self.exports = exports if "cinepolis" in self.chains else []
         self.lock = Lock()
         self.revision = None
         self.response = None
+
+    def records(self):
+        return [row for row in read_feed(self.store, self.exports) if row["chain"] in self.chains]
 
     def signature(self):
         revision = self.store.catalog_revision()
@@ -82,7 +87,7 @@ class PublicCatalog:
             self.revision = self.response = None
             records = []
             if self.store.has_schedules() or self.exports:
-                records = read_feed(self.store, self.exports)
+                records = self.records()
             # Keep any future private API fields out of the public response.
             fields = (
                 "chain",
@@ -120,7 +125,7 @@ class ScheduleHandler(BaseHTTPRequestHandler):
         self.catalog = catalog or PublicCatalog(database, exports)
         self.auth = auth
         self.mail = mail
-        self.exports = exports
+        self.exports = self.catalog.exports
         self.store = repository_for(database)
         super().__init__(*args, **kwargs)
 
@@ -180,8 +185,14 @@ class ScheduleHandler(BaseHTTPRequestHandler):
                 if self.headers.get_content_type() != "application/json" or not 0 < length <= 32768:
                     raise ValueError("Expected JSON")
                 watch = Subscription.model_validate_json(self.rfile.read(length))
+                prior = self.store.change_alert("GET", token, None) if method == "PUT" else None
+                if watch.chain not in self.catalog.chains or (
+                    prior and prior["chain"] not in self.catalog.chains
+                ):
+                    self.respond(403, '{"error":"Chain paused"}', "application/json")
+                    return
                 if self.mail and method == "POST":
-                    catalog = read_feed(self.store, self.exports)
+                    catalog = self.catalog.records()
                     movie = next(
                         (
                             row
@@ -205,6 +216,8 @@ class ScheduleHandler(BaseHTTPRequestHandler):
         except OSError:
             self.respond(503, '{"error":"Storage unavailable"}', "application/json")
         else:
+            if method == "GET" and result and result["chain"] not in self.catalog.chains:
+                result["paused"] = True
             if result is None:
                 self.respond(404, '{"error":"Unknown alert"}', "application/json")
             else:
@@ -250,7 +263,11 @@ class ScheduleHandler(BaseHTTPRequestHandler):
             self.subscription()
         elif path == "/cines.json":
             try:
-                venues = self.store.saved_venues()
+                venues = {
+                    chain: names
+                    for chain, names in self.store.saved_venues().items()
+                    if chain in self.catalog.chains
+                }
             except (OSError, ValueError):
                 self.respond(503, '{"error":"Venue directory unavailable"}', "application/json")
                 return
@@ -267,7 +284,7 @@ class ScheduleHandler(BaseHTTPRequestHandler):
                 if path == "/cartelera.json":
                     body, etag, self.feed_summary = self.catalog.get()
                 else:
-                    body, etag, self.feed_summary = encode_feed(read_feed(self.store, self.exports))
+                    body, etag, self.feed_summary = encode_feed(self.catalog.records())
             except (ValueError, OSError) as error:
                 self.feed_summary = f"error={type(error.__cause__ or error).__name__}"
                 self.respond(503, '{"error":"Schedule feed unavailable"}', "application/json")
