@@ -179,6 +179,8 @@ def _collect(store: Repository, days: int, port: int, mail: Mail | None, max_req
                     f"error={type(error).__name__}"
                 )
                 if isinstance(error, AccessBlocked):
+                    if error.response_summary:
+                        log(f"chain={chain} {error.response_summary}")
                     policy.restrict(error, datetime.now(UTC))
                     log(f"chain={chain} reason={policy.reason(datetime.now(UTC))}")
                     break
