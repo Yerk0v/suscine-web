@@ -55,7 +55,7 @@ run "deploy_same_release" {
       google_cloud_run_v2_service.viewer[0].scaling[0].max_instance_count == 2 &&
       google_cloud_run_v2_service.viewer[0].template[0].service_account == "scin-prod-web@demo-cinema.iam.gserviceaccount.com" &&
       google_cloud_run_v2_service.viewer[0].template[0].containers[0].command == tolist(["suscine"]) &&
-      google_cloud_run_v2_service.viewer[0].template[0].containers[0].args == tolist(["serve", "--bind", "0.0.0.0", "--firestore-project", var.project_id]) &&
+      google_cloud_run_v2_service.viewer[0].template[0].containers[0].args == tolist(["serve", "--cloud", "--bind", "0.0.0.0", "--firestore-project", var.project_id]) &&
       google_cloud_run_v2_service.viewer[0].template[0].containers[0].startup_probe[0].http_get[0].path == "/readyz"
     )
     error_message = "Keep the viewer authenticated, bounded and connected to Firestore without email."
@@ -104,5 +104,22 @@ run "existing_production_grants" {
       google_project_iam_member.runtime["worker"].member == "serviceAccount:suscine-worker@suscine-side-project.iam.gserviceaccount.com"
     )
     error_message = "Use the existing production identities."
+  }
+}
+
+run "public_catalog_only" {
+  command = plan
+  variables {
+    image_digest  = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    public_viewer = true
+  }
+  assert {
+    condition = (
+      google_cloud_run_v2_service.viewer[0].invoker_iam_disabled &&
+      contains(google_cloud_run_v2_service.viewer[0].template[0].containers[0].args, "--cloud") &&
+      !contains(google_cloud_run_v2_service.viewer[0].template[0].containers[0].args, "--email") &&
+      !contains(google_cloud_run_v2_job.worker[0].template[0].template[0].containers[0].args, "--send")
+    )
+    error_message = "Public access must only open the viewer and keep delivery opt-in."
   }
 }
