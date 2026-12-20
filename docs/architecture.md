@@ -97,13 +97,14 @@ locally. Start with one project, one region, one image and two entry points.
 flowchart TB
     User[Browser] -->|HTTPS| Web[Cloud Run service]
     Scheduler[Cloud Scheduler] -->|Authenticated invocation| Job[Cloud Run Job]
-    Job -->|One collection cycle| Sites[Cinemark and Cinépolis]
+    Job -->|Direct VPC egress| NAT[Cloud NAT with one static IPv4 address]
+    NAT --> Sites[Enabled cinema chains]
     Web --> DB[(Firestore Native mode)]
     Job --> DB
     Secrets[Secret Manager] --> Web
     Secrets --> Job
     Web -->|Confirmations| SMTP[Gmail SMTP]
-    Job -->|Showtime digests| SMTP
+    NAT -->|Showtime digests| SMTP
     Web --> Logs[Cloud Logging and Monitoring]
     Job --> Logs
     Registry[Artifact Registry] -->|Image digest| Web
@@ -114,7 +115,9 @@ flowchart TB
   a maximum of two. Use the same trusted HTTPS origin for both senders.
   Replace the local HTTP serving setup before public exposure. Resolve
   process-local JWT signing before enabling the optional API across replicas.
-- **Worker** runs one cycle with `worker --once`. Start with delivery
+- **Worker** starts in `worker --plan` mode. With
+  [dedicated egress](../infra/README.md#dedicated-worker-egress) enabled,
+  it runs one cycle with `worker --once`. Start with delivery
   disabled, one task, parallelism one and no automatic job retries.
   A Firestore lease with expiry must also prevent separate job executions
   from overlapping. Preserve chain suspensions across deployments.
