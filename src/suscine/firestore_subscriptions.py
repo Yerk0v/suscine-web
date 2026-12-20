@@ -1,8 +1,11 @@
 """Account-free subscriptions in Firestore."""
 
+import random
 import re
 import secrets
+import time
 
+from google.api_core.exceptions import Aborted
 from google.cloud import firestore
 from google.cloud.firestore_v1.base_query import FieldFilter
 
@@ -46,9 +49,7 @@ class FirestoreSubscriptions:
             return firestore.transactional(self._confirm)(self.client.transaction(), key)
 
         challenge = secrets.token_urlsafe(32) if method == "POST" and mail else None
-        result = firestore.transactional(self._manage)(
-            self.client.transaction(), method, key, watch, digest(challenge) if challenge else None
-        )
+        result = self._commit_change(method, key, watch, digest(challenge) if challenge else None)
         if challenge:
             # A retryable transaction must never perform SMTP side effects.
             try:
@@ -59,6 +60,22 @@ class FirestoreSubscriptions:
         if method in {"POST", "PUT"} and result:
             return {"token": token, "watch": result}
         return result
+
+    def _commit_change(self, method, key, watch, challenge):
+        # A contended signup can exhaust the SDK's retries. Start one fresh
+        # transaction after jitter so both callers do not race again in sync.
+        for attempt in range(2):
+            try:
+                return firestore.transactional(self._manage)(
+                    self.client.transaction(), method, key, watch, challenge
+                )
+            except (Aborted, ValueError) as exc:
+                # The SDK wraps exhausted commit attempts in ValueError.
+                if not isinstance(exc, Aborted) and not isinstance(exc.__cause__, Aborted):
+                    raise
+                if method != "POST" or attempt:
+                    raise OSError("Firestore subscription transaction aborted") from exc
+                time.sleep(random.uniform(0.05, 0.2))
 
     def _confirm(self, tx, challenge):
         ref = self.confirmations.document(challenge)
