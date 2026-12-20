@@ -8,7 +8,7 @@ from uuid import uuid4
 from google.cloud import firestore
 from google.cloud.firestore_v1.base_query import FieldFilter
 
-from suscine.firestore import FirestoreSchedules, storage_errors
+from suscine.firestore import FirestoreSchedules, run_transaction, storage_errors
 from suscine.firestore_subscriptions import FirestoreSubscriptions
 from suscine.firestore_worker import WorkerLease
 from suscine.limits import WorkerState, WorkerUnavailable
@@ -118,7 +118,6 @@ class FirestoreDeliveries:
             event: self.store.receipts.document(digest(f"{event}:{recipient}")) for event in events
         }
 
-        @firestore.transactional
         def reserve(tx):
             rows = {doc.id: doc.to_dict() for doc in tx.get_all(list(refs.values()))}
             now = now_utc()
@@ -146,7 +145,7 @@ class FirestoreDeliveries:
                     tx.set(refs[event], {"owner": self.owner, "expires": now + CLAIM_DURATION})
             return available
 
-        available = reserve(self.store.client.transaction())
+        available = run_transaction(self.store.client, reserve)
         if not self.preview:
             self.reserved = [refs[event] for event in available]
         return available
@@ -160,7 +159,6 @@ class FirestoreDeliveries:
         self._finish(reserved, management)
 
     def _finish(self, refs, management):
-        @firestore.transactional
         def finish(tx):
             rows = list(tx.get_all(refs))
             owned = [
@@ -179,4 +177,4 @@ class FirestoreDeliveries:
             alias = self.store.alerts.aliases.document(management)
             tx.create(alias, {"id": self.snapshot.id})
 
-        finish(self.store.client.transaction())
+        run_transaction(self.store.client, finish)
