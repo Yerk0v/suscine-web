@@ -39,7 +39,8 @@ run "manual_trial" {
 run "hourly_preview" {
   command = plan
   variables {
-    enable_schedule = true
+    enable_worker_egress = true
+    enable_schedule      = true
   }
   assert {
     condition = (
@@ -63,7 +64,8 @@ run "hourly_preview" {
 run "manual_email" {
   command = plan
   variables {
-    mail = { public_url = "https://alerts.example.org", username_version = "2", password_version = "7" }
+    enable_worker_egress = true
+    mail                 = { public_url = "https://alerts.example.org", username_version = "2", password_version = "7" }
   }
   assert {
     condition = (
