@@ -41,10 +41,12 @@ def test_subrequest_stops_browser_traffic(status, error):
                     budget.check()
                 if status in (403, 429):
                     expected = f"http={status} host=127.0.0.1 resource=fetch"
+                    if status == 403:
+                        expected += " retry_after=present"
                     assert budget.error.response_summary == expected
                     assert str(budget.error) == expected
                 if status == 429:
-                    assert budget.error.retry_after == "7200"
+                    assert budget.error.retry_after_values == ["7200"]
         finally:
             server.shutdown()
             thread.join()
