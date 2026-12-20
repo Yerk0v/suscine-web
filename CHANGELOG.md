@@ -1,5 +1,32 @@
 # Changelog
 
+## [0.4.2](https://github.com/Yerk0v/suscine-web/releases/tag/v0.4.2) · 2026-12-20
+
+### Changes
+
+- Allow up to 25 seconds for the initial Cinépolis “Horarios” button to
+  become actionable. Subsequent steps keep their existing timeouts.
+- When requests already in flight return both HTTP 403 and 429, log one
+  example of each and suspend the chain. Count one rate-limit strike per
+  cycle and honor the longest valid 429 `Retry-After` or the normal backoff,
+  whichever is later. Manual resume preserves that cooldown.
+- Report whether the first 403 included a `Retry-After` header. The
+  [worker logs](docs/operations.md#troubleshoot-access) omit the raw value.
+
+### Limits
+
+A wait hint alone cannot establish why a server denied access. The cause
+of the earlier Cinépolis 403 remains unknown. Keep collection paused while
+investigating.
+
+### Upgrade and rollback
+
+No data migration is required. Stop local processes before rebuilding the
+image or running `uv sync --locked --inexact`. To roll back, use `v0.4.1`.
+For Cloud Run, review a Terraform plan using the same approved image digest
+for both runtimes. Restore the previous digest to roll back. Preserve the
+existing worker state, including suspensions and cooldowns.
+
 ## [0.4.1](https://github.com/Yerk0v/suscine-web/releases/tag/v0.4.1) · 2026-12-19
 
 ### Changes
