@@ -39,7 +39,8 @@ run "manual_trial" {
 run "hourly_preview" {
   command = plan
   variables {
-    enable_schedule = true
+    enable_worker_egress = true
+    enable_schedule      = true
   }
   assert {
     condition = (
@@ -63,7 +64,8 @@ run "hourly_preview" {
 run "manual_email" {
   command = plan
   variables {
-    mail = { public_url = "https://alerts.example.org", username_version = "2", password_version = "7" }
+    enable_worker_egress = true
+    mail                 = { public_url = "https://alerts.example.org", username_version = "2", password_version = "7" }
   }
   assert {
     condition = (
@@ -79,11 +81,13 @@ run "manual_email" {
           env.value
         )
         } == {
-        SMTP_USERNAME      = "scin-prod-smtp-username:2"
-        SMTP_PASSWORD      = "scin-prod-smtp-password:7"
-        SMTP_HOST          = "smtp.gmail.com"
-        SMTP_PORT          = "587"
-        SUSCINE_PUBLIC_URL = var.mail.public_url
+        SUSCINE_ENABLE_CINEMARK  = "true"
+        SUSCINE_ENABLE_CINEPOLIS = "false"
+        SMTP_USERNAME            = "scin-prod-smtp-username:2"
+        SMTP_PASSWORD            = "scin-prod-smtp-password:7"
+        SMTP_HOST                = "smtp.gmail.com"
+        SMTP_PORT                = "587"
+        SUSCINE_PUBLIC_URL       = var.mail.public_url
         }
       ])
     )
@@ -125,4 +129,23 @@ run "reject_untrusted_origin" {
     mail = { public_url = "http://example.org/path", username_version = "2", password_version = "7" }
   }
   expect_failures = [var.mail]
+}
+
+run "cinepolis_only" {
+  command = plan
+  variables {
+    enable_cinemark  = false
+    enable_cinepolis = true
+  }
+  assert {
+    condition = alltrue([for container in [
+      google_cloud_run_v2_service.viewer[0].template[0].containers[0],
+      google_cloud_run_v2_job.worker[0].template[0].template[0].containers[0]
+      ] : { for env in container.env : env.name => env.value } == {
+      SUSCINE_ENABLE_CINEMARK  = "false"
+      SUSCINE_ENABLE_CINEPOLIS = "true"
+      }
+    ])
+    error_message = "The viewer and worker must use the same chain flags without email."
+  }
 }

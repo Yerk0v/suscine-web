@@ -68,9 +68,9 @@ run "deploy_same_release" {
       google_cloud_run_v2_job.worker[0].template[0].template[0].max_retries == 0 &&
       google_cloud_run_v2_job.worker[0].template[0].template[0].timeout == "900s" &&
       google_cloud_run_v2_job.worker[0].template[0].template[0].service_account == "scin-prod-worker@demo-cinema.iam.gserviceaccount.com" &&
-      google_cloud_run_v2_job.worker[0].template[0].template[0].containers[0].args == tolist(["worker", "--once", "--firestore-project", var.project_id])
+      google_cloud_run_v2_job.worker[0].template[0].template[0].containers[0].args == tolist(["worker", "--plan", "--firestore-project", var.project_id])
     )
-    error_message = "Run one bounded cycle without automatic retries or email."
+    error_message = "Keep the initial worker in plan mode without automatic retries or email."
   }
 }
 

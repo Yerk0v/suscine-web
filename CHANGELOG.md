@@ -1,5 +1,43 @@
 # Changelog
 
+## [0.5.0](https://github.com/Yerk0v/suscine-web/releases/tag/v0.5.0) · 2026-12-20
+
+### Changes
+
+- Enable Cinemark and Cinépolis independently across the catalog, API,
+  worker and notifications. Local runs default to both chains. Production
+  Terraform defaults to Cinemark only.
+- Keep private links usable for viewing and canceling paused alerts.
+  The subscription API returns `paused: true` for those alerts and HTTP 403
+  when someone tries to create or edit an alert for a disabled chain.
+- Retry an aborted Firestore notification claim or receipt once in a fresh
+  transaction. The retry never repeats the email send.
+- Add optional Direct VPC egress with one dedicated Cloud NAT address for
+  the worker. The viewer keeps its existing network configuration.
+
+### Upgrade and limits
+
+No data migration is required. Restart local processes after updating with
+`uv sync --locked --inexact` or rebuilding the image. Review the
+[chain settings](docs/operations.md#run-with-one-cinema-chain) before rollout.
+
+The Terraform-managed job now defaults to `worker --plan`. Scheduled
+collection requires `enable_worker_egress = true`. Enabling it incurs
+network charges and changes the job to `worker --once`, which can write
+schedules even when email is off. Keep scheduling paused until the manual
+trial passes. See [dedicated worker egress](infra/README.md#dedicated-worker-egress).
+
+The Cloud Run browser trial used test pages. Live Cinemark access remains
+unverified. The earlier Cinépolis HTTP 403 remains unexplained.
+
+### Rollback
+
+Stop worker executions and pause scheduling first. Restore the previous
+image digest for both Cloud Run runtimes or use `v0.4.2` locally. That
+version ignores chain flags, so keep collection and email off during
+rollback. Preserve saved alerts and worker state. Review network removal
+separately because releasing the address can change the IP on a later rollout.
+
 ## [0.4.2](https://github.com/Yerk0v/suscine-web/releases/tag/v0.4.2) · 2026-12-20
 
 ### Changes

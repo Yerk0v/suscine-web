@@ -46,7 +46,7 @@ def capture(db, *hours):
     return save_capture(db, "La Reina", DAY, datetime.now(UTC), {WATCH.url: movie})
 
 
-def test_mail_delivery_and_cancellation(tmp_path):
+def test_mail_delivery_and_cancellation(tmp_path, monkeypatch):
     database = tmp_path / "test.db"
     path = database.with_suffix(".subscriptions.db")
     mail = Mock()
@@ -66,6 +66,9 @@ def test_mail_delivery_and_cancellation(tmp_path):
     change_alert(path, "POST", "", WATCH.model_copy(update={"email": "pending@example.cl"}), mail)
     assert notify(database, 8080) == 0
     capture(database, "11:00", "12:00", "13:00")
+    with monkeypatch.context() as env:
+        env.setenv("SUSCINE_ENABLE_CINEPOLIS", "false")
+        assert notify(database, 8080, mail) == 0
     assert notify(database, 8080) == 1
     capture(database, "11:00", "12:00")
     mail.send.side_effect = OSError()

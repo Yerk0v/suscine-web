@@ -317,14 +317,75 @@ endpoint that requires authorization. Review inherited access before the trial.
 | Runtime | Initial settings |
 | --- | --- |
 | `scin-prod-web` | 0–2 instances, 1 CPU and 512 MiB each. Listens on port 8080 and checks Firestore at `/readyz` during startup. |
-| `scin-prod-worker` | One manual task, 1 CPU, 2 GiB, 15-minute timeout and zero retries. Uses the image's virtual display. |
+| `scin-prod-worker` | One manual task in `--plan` mode, 1 CPU, 2 GiB, 15-minute timeout and zero retries. Uses the image's virtual display. |
 
 Provisioning does not execute the job. Both commands use the project's
 default Firestore database with separate runtime identities. Email and
-scheduling stay off. **Preview still collects and writes schedules** when
-confirmed alerts exist. For the first manual run, verify the database is
-empty and expect zero lookups. Check anonymous access is denied and verify
-the viewer with an authorized identity before the [controlled trial](../docs/architecture.md#how-to-validate-the-migration).
+scheduling stay off. The initial job lists planned lookups without opening
+a cinema site, saving schedules or sending mail. Check anonymous access is
+denied and verify the viewer with an authorized identity before the
+[controlled trial](../docs/architecture.md#how-to-validate-the-migration).
+
+## Cinema chains
+
+Production Terraform defaults to `enable_cinemark = true` and
+`enable_cinepolis = false`. The viewer and worker receive the same flags.
+Deploy an image that supports these settings before relying on them.
+Older releases through v0.4.2 ignore the flags. Keep the scheduler paused
+during rollout and rollback, and verify the worker plan before enabling it.
+
+The flags control catalog visibility, new subscriptions, edits, worker
+lookups and notification delivery. Existing private links still allow
+viewing and cancellation. Re-enabling a chain preserves its saved alerts,
+suspensions and cooldowns. Review pending deliveries before enabling mail.
+
+A successful browser fixture test checks the runtime and parsing only.
+Before live collection, review provider access and
+[Cloud Run outbound networking](https://docs.cloud.google.com/run/docs/configuring/static-outbound-ip).
+Google advises against scraping through its shared address pool.
+
+## Dedicated worker egress
+
+The default `enable_worker_egress = false` keeps the job in `--plan` mode.
+Terraform rejects scheduled collection in this mode. Do not override the
+job arguments to collect through the shared Cloud Run IP pool.
+
+After reviewing provider access, select an image with chain controls.
+Keep the same project, region and image digest in the production plan.
+For a manual Cinemark trial use these Terraform variables.
+
+```hcl
+enable_worker_egress = true
+enable_cinemark      = true
+enable_cinepolis     = false
+enable_schedule      = false
+```
+
+Keep `mail` unset. Review the plan before applying. Expect a custom VPC,
+a regional /26 subnet, Cloud Router, one external IPv4 address, Public NAT
+and management of the Compute Engine API. Only the job uses
+[Direct VPC egress](https://docs.cloud.google.com/run/docs/configuring/vpc-direct-vpc).
+All its outbound traffic goes through the VPC. NAT uses the reserved address
+for public internet connections. Google APIs can use Private Google Access.
+The viewer keeps its own network configuration. Check the address with
+`terraform -chdir=infra/production output -raw worker_egress_ip`.
+
+Enabling egress changes the job to `worker --once`. **A manual execution
+can collect and write schedules even when email is off.** Check the planned
+lookups first. Stop on access denials. A stable IP does not guarantee access.
+
+[Public NAT pricing](https://cloud.google.com/nat/pricing) includes an hourly
+charge per IP, gateway usage, data processing and applicable data transfer.
+The Cloud Run spending cap excludes these charges. Keeping the address
+for 730 hours at USD 0.005 per hour costs USD 3.65 before other charges.
+Keep the egress flag in subsequent plans to retain the address.
+
+To pause runs and retain the IP, turn off scheduling and leave egress enabled.
+To release the address, stop executions, disable scheduling and set
+`enable_worker_egress = false`. Review removal of the networking resources.
+If Google still holds an internal Cloud Run address, [allow one to two
+hours](https://docs.cloud.google.com/run/docs/configuring/vpc-direct-vpc#cannot-delete-subnet)
+and review a fresh plan to finish removal. The Compute Engine API stays enabled.
 
 ## Email and scheduling
 
@@ -357,7 +418,7 @@ mail = {
 Both runtime accounts get Secret Accessor on the two secrets. Cloud Run
 [loads the pinned versions](https://docs.cloud.google.com/run/docs/configuring/services/secrets)
 as environment variables. The viewer sends confirmations immediately on
-signup. The worker sends matches when invoked. Keep scheduling off while
+signup. The worker sends matches when invoked with dedicated egress enabled. Keep scheduling off while
 checking one test address. To rotate, update the version IDs and verify
 both senders before disabling old versions. To disable email, set `mail`
 back to `null` and review removal of the grants, variables and send flags.
@@ -368,7 +429,8 @@ The [scheduler](production/scheduler.tf) uses [São Paulo](https://docs.cloud.go
 for the trigger and targets the worker in the application region. It starts
 paused with no invocation grant. Check inherited IAM permissions separately.
 
-After the controlled trial, setting `enable_schedule = true` grants
+After the controlled trial, keep `enable_worker_egress = true`. Setting
+`enable_schedule = true` grants
 `suscine-scheduler` the invoker role on the worker job and resumes the
 [OAuth trigger](https://docs.cloud.google.com/run/docs/execute/jobs-on-schedule)
 at the top of each UTC hour. Scheduler retries are disabled. Check the

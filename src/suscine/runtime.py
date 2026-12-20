@@ -11,6 +11,19 @@ from suscine.repository import Repository, repository_for
 from suscine.storage import DEFAULT_DB
 
 
+def enabled_chains() -> set[str]:
+    """Local runs support both chains unless explicitly configured."""
+    enabled = set()
+    for chain in ("cinemark", "cinepolis"):
+        name = f"SUSCINE_ENABLE_{chain.upper()}"
+        value = os.getenv(name, "true").lower()
+        if value not in {"true", "false"}:
+            raise ValueError(f"{name} must be true or false")
+        if value == "true":
+            enabled.add(chain)
+    return enabled
+
+
 def storage_options(parser: argparse.ArgumentParser) -> None:
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--db", type=Path, default=DEFAULT_DB)
