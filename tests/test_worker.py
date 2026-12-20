@@ -291,7 +291,7 @@ def test_log_blocked_resource_without_private_url(db, monkeypatch, capsys):
         page = Mock()
         budget.attach(page, "cinepolis.com")
         observe = page.context.on.call_args.args[1]
-        response = Mock(status=403, url="https://other.example/private")
+        response = Mock(status=403, url="https://other.example/private", headers={})
         response.request.resource_type = "image"
         observe(response)
         assert budget.error is None
@@ -306,8 +306,42 @@ def test_log_blocked_resource_without_private_url(db, monkeypatch, capsys):
     assert worker.main(["--once", "--db", str(db)]) == 1
     logs = capsys.readouterr().out
     assert "chain=cinepolis http=403 host=assets.cinepolis.com resource=script" in logs
+    assert "retry_after=absent" in logs
     assert "reason=suspended" in logs
     assert "private" not in logs and "secret" not in logs and "unrelated" not in logs
+
+
+@pytest.mark.parametrize("statuses", [(403, 429, 429), (429, 429, 403)])
+def test_inflight_denial_keeps_rate_limit(db, monkeypatch, capsys, statuses):
+    from suscine.limits import WorkerState
+
+    subscribe(db)
+
+    def session(cinema, *, budget):
+        page = Mock()
+        budget.attach(page, "cinepolis.com")
+        observe = page.context.on.call_args.args[1]
+        delays = iter(["10800", "60"])
+        for status in statuses:
+            headers = {"retry-after": next(delays)} if status == 429 else {}
+            response = Mock(status=status, url="https://cinepolis.com/private", headers=headers)
+            response.request.resource_type = "script"
+            observe(response)
+        budget.check()
+
+    lookup = Mock(side_effect=session)
+    monkeypatch.setattr(worker, "cinema_session", lookup)
+    args = ["--db", str(db)]
+    assert worker.main(args + ["--once"]) == 1
+    logs = capsys.readouterr().out
+    assert logs.count("http=403") == logs.count("http=429") == 1
+    assert "10800" not in logs and "private" not in logs
+    policy = WorkerState.load(db).cinepolis
+    assert policy.suspended and policy.strikes == 1
+    assert policy.retry_at > datetime.now(UTC) + timedelta(hours=2)
+    assert worker.main(args + ["--resume", "cinepolis"]) == 0
+    assert worker.main(args + ["--once"]) == 1
+    lookup.assert_called_once()
 
 
 def test_suspension_persists_and_resume_is_offline(db, monkeypatch, capsys):

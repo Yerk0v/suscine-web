@@ -53,6 +53,14 @@ revision and accepts an empty database. An empty catalog shows
   without recording paths, query strings, request headers or response bodies.
   A blocked subresource can prevent the schedule from appearing and lead
   to a later selector timeout. Check the HTTP error before changing selectors.
+- HTTP 429 signals rate limiting. HTTP 403 alone does not explain a denial.
+  On the first 403, `retry_after=present` means the server supplied a wait
+  hint. This alone cannot confirm rate limiting. The raw value stays out of logs.
+  If both statuses arrive from requests already in flight, the worker logs one example
+  of each status, suspends the chain and keeps the longest valid 429
+  `Retry-After` deadline or the normal backoff, whichever is later. Manual
+  resume leaves that cooldown in place. The request count includes assets
+  and third-party requests. It cannot identify a server threshold.
 - A local success and cloud failure alone cannot identify an IP restriction.
   Keep the affected chain stopped while investigating. Check provider
   permissions before resuming. See [worker limits](reference.md#local-worker).

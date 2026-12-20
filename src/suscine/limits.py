@@ -29,7 +29,7 @@ class RateLimited(AccessBlocked):
 
     def __init__(self, message="HTTP 429", retry_after=None):
         super().__init__(message)
-        self.retry_after = retry_after
+        self.retry_after_values = [retry_after] if retry_after else []
 
 
 class AccessChallenge(AccessBlocked):
@@ -45,6 +45,7 @@ class RequestBudget:
         self.limit = limit
         self.used = 0
         self.error = None
+        self.rate_limit: RateLimited | None = None
 
     def attach(self, page, domain: str) -> None:
         def route_request(route):
@@ -62,17 +63,26 @@ class RequestBudget:
             host = urlsplit(response.url).hostname or ""
             if host != domain and not host.endswith("." + domain):
                 return
-            # Keep the first 403 even if other in-flight requests finish later.
-            if isinstance(self.error, Forbidden):
-                return
             resource = response.request.resource_type
             summary = f"http={response.status} host={host} resource={resource}"
+            # Requests already in flight can return both statuses in either order.
+            # Keep the first denial and every rate-limit deadline for this cycle.
             if response.status == 403:
-                error = Forbidden(summary)
-            else:
-                error = RateLimited(summary, retry_after=response.headers.get("retry-after"))
-            error.response_summary = summary
-            self.error = error
+                if not isinstance(self.error, Forbidden):
+                    hint = "present" if response.headers.get("retry-after") else "absent"
+                    summary += f" retry_after={hint}"
+                    self.error = Forbidden(summary)
+                    self.error.response_summary = summary
+                return
+
+            if self.rate_limit is None:
+                self.rate_limit = RateLimited(summary)
+                self.rate_limit.response_summary = summary
+            retry_after = response.headers.get("retry-after")
+            if retry_after:
+                self.rate_limit.retry_after_values.append(retry_after)
+            if not isinstance(self.error, Forbidden):
+                self.error = self.rate_limit
 
         page.context.on("response", observe)
         page.context.route("**/*", route_request)
@@ -96,8 +106,7 @@ class ChainState(BaseModel):
         self.strikes = min(self.strikes + 1, 6)
         hours = min(2 ** (self.strikes - 1), 24)
         self.retry_at = now + timedelta(hours=hours)
-        value = error.retry_after
-        if value:
+        for value in error.retry_after_values:
             try:
                 deadline = (
                     now + timedelta(seconds=int(value))
