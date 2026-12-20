@@ -127,7 +127,8 @@ class EmptyListing(ValueError):
 def select_cinema(page: Page, cinema: str) -> str:
     open_public_page(page, HOME)
     panel = page.locator("#primary-selector-container")
-    panel.get_by_text("Horarios", exact=True).click()
+    # The initial schedule controls can load well after DOMContentLoaded.
+    panel.get_by_text("Horarios", exact=True).click(timeout=25_000)
     panel.get_by_text("Elige tu cine", exact=True).click()
     page.locator('input[type="text"]:visible').fill(cinema)
     page.get_by_text(cinema, exact=True).filter(visible=True).click()
