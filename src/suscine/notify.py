@@ -8,6 +8,7 @@ from pathlib import Path
 from suscine.browser import SANTIAGO
 from suscine.mail import Mail, email_html, link
 from suscine.repository import Repository, repository_for
+from suscine.runtime import enabled_chains
 from suscine.subscriptions import Subscription, digest
 
 
@@ -48,6 +49,7 @@ def notify(
     store = repository_for(database)
     if not store.has_schedules():
         return 0
+    enabled = enabled_chains()
     count = 0
     with store.deliveries(preview=mail is None) as ledger:
         if ledger is None:
@@ -65,7 +67,7 @@ def notify(
         seen = set()
         for key, confirmed in alerts:
             with ledger.alert(key) as watch:
-                if watch is None:
+                if watch is None or watch.chain not in enabled:
                     continue
                 recipient = digest(watch.email.casefold())
                 pending = []

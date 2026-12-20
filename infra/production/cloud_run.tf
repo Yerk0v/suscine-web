@@ -9,7 +9,25 @@ variable "image_digest" {
   }
 }
 
+variable "enable_cinemark" {
+  description = "Offer Cinemark alerts and check confirmed subscriptions."
+  type        = bool
+  default     = true
+  nullable    = false
+}
+
+variable "enable_cinepolis" {
+  description = "Offer Cinépolis alerts and check confirmed subscriptions."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
 locals {
+  runtime_settings = merge(local.mail_settings, {
+    SUSCINE_ENABLE_CINEMARK  = tostring(var.enable_cinemark)
+    SUSCINE_ENABLE_CINEPOLIS = tostring(var.enable_cinepolis)
+  })
   release_image = var.image_digest == null ? null : "${local.image}@${var.image_digest}"
 }
 
@@ -42,7 +60,7 @@ resource "google_cloud_run_v2_service" "viewer" {
       args    = concat(["serve", "--bind", "0.0.0.0", "--firestore-project", var.project_id], var.mail == null ? [] : ["--email"])
 
       dynamic "env" {
-        for_each = local.mail_settings
+        for_each = local.runtime_settings
         content {
           name  = env.key
           value = env.value
@@ -106,13 +124,27 @@ resource "google_cloud_run_v2_job" "worker" {
       max_retries     = 0
       timeout         = "900s"
 
+      dynamic "vpc_access" {
+        for_each = google_compute_subnetwork.worker
+        content {
+          egress = "ALL_TRAFFIC"
+          network_interfaces {
+            network    = google_compute_network.worker[0].name
+            subnetwork = vpc_access.value.name
+          }
+        }
+      }
+
       # Keep the image entrypoint so Chromium has a virtual display.
       containers {
         image = local.release_image
-        args  = concat(["worker", "--once", "--firestore-project", var.project_id], var.mail == null ? [] : ["--send"])
+        args = concat(
+          ["worker", var.enable_worker_egress ? "--once" : "--plan", "--firestore-project", var.project_id],
+          var.enable_worker_egress && var.mail != null ? ["--send"] : []
+        )
 
         dynamic "env" {
-          for_each = local.mail_settings
+          for_each = local.runtime_settings
           content {
             name  = env.key
             value = env.value
@@ -141,6 +173,7 @@ resource "google_cloud_run_v2_job" "worker" {
 
   depends_on = [
     google_project_service.run,
+    google_compute_router_nat.worker,
     google_project_iam_member.runtime["worker"],
     google_secret_manager_secret_iam_member.worker,
   ]

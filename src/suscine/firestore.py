@@ -3,12 +3,14 @@
 import hashlib
 import json
 import os
+import random
 import re
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, date, datetime
 
-from google.api_core.exceptions import GoogleAPICallError, RetryError
+from google.api_core.exceptions import Aborted, GoogleAPICallError, RetryError
 from google.auth.credentials import AnonymousCredentials
 from google.auth.exceptions import GoogleAuthError
 from google.cloud import firestore
@@ -31,6 +33,20 @@ def storage_errors():
         yield
     except (GoogleAPICallError, RetryError, GoogleAuthError) as exc:
         raise OSError("Firestore unavailable") from exc
+
+
+def run_transaction(client, operation, *args, retry_aborted=True):
+    """Retry one confirmed abort in a fresh transaction. Keep SMTP outside."""
+    for attempt in range(2):
+        try:
+            return firestore.transactional(operation)(client.transaction(), *args)
+        except (Aborted, ValueError) as exc:
+            # The SDK wraps exhausted commit attempts in ValueError.
+            if not isinstance(exc, Aborted) and not isinstance(exc.__cause__, Aborted):
+                raise
+            if not retry_aborted or attempt:
+                raise OSError("Firestore transaction aborted") from exc
+            time.sleep(random.uniform(0.05, 0.2))
 
 
 class FirestoreSchedules:

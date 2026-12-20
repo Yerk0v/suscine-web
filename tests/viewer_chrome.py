@@ -227,3 +227,41 @@ def test_confirm_and_cancel_by_email(tmp_path):
         finally:
             server.shutdown()
             thread.join()
+
+
+def test_paused_chain_keeps_cancellation_available(tmp_path, monkeypatch):
+    from suscine.repository import repository_for
+    from suscine.subscriptions import Subscription
+
+    store = repository_for(tmp_path / "alerts.db")
+    watch = Subscription.model_validate(
+        {
+            "email": "demo@example.cl",
+            "chain": "cinepolis",
+            "title": "Ejemplo",
+            "url": "https://cinepolis.com/cl#ejemplo",
+            "mode": "any",
+            "from": "",
+            "to": "",
+            "language": "",
+            "format": "",
+            "cinemas": [""],
+        }
+    )
+    token = store.change_alert("POST", "", watch)["token"]
+    monkeypatch.setenv("SUSCINE_ENABLE_CINEPOLIS", "false")
+    with local_server(store, 0, None, []) as server, sync_playwright() as playwright:
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with playwright.chromium.launch(channel="chrome") as browser:
+                page = browser.new_page()
+                page.goto(f"http://127.0.0.1:{server.server_port}/#alerta={token}")
+                expect(page.locator(".watch")).to_contain_text("Alertas en pausa")
+                expect(page.get_by_text("Editar", exact=True)).to_have_count(0)
+                page.get_by_text("Cancelar alerta").click()
+                expect(page.locator(".watch")).to_have_count(0)
+                assert store.change_alert("GET", token, None) is None
+        finally:
+            server.shutdown()
+            thread.join()

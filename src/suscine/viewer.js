@@ -300,6 +300,7 @@ async function subscription(method, token, watch) {
         method, headers, body: JSON.stringify(watch), cache: "no-store"
     });
     if (response.status === 404) return null;
+    if (response.status === 403) throw new Error("Alertas en pausa para esta cadena.");
     if (response.status === 409) throw new Error("Ya existe una alerta con estos datos.");
     if (response.status === 429) {
         throw new Error("Se alcanzó el límite de correos de confirmación. Inténtalo en una hora.");
@@ -398,7 +399,12 @@ function showAlerts(linked) {
                 remove.disabled = false;
             }
         };
-        actions.append(edit, remove);
+        if (watch.paused) {
+            card.append(element("small", "Alertas en pausa para esta cadena."));
+        } else {
+            actions.append(edit);
+        }
+        actions.append(remove);
         card.append(actions);
         if (live) {
             const link = element("button", "Copiar enlace privado");

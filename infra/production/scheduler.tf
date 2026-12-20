@@ -5,8 +5,8 @@ variable "enable_schedule" {
   nullable    = false
 
   validation {
-    condition     = !var.enable_schedule || var.image_digest != null
-    error_message = "Deploy a worker image before enabling scheduled collection."
+    condition     = !var.enable_schedule || (var.image_digest != null && var.enable_worker_egress)
+    error_message = "Scheduled collection requires a worker image and dedicated egress."
   }
 }
 
