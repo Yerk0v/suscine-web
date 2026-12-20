@@ -284,6 +284,32 @@ def test_cinemark_failure_keeps_verified_day_and_defers_chain(db, monkeypatch):
     )
 
 
+def test_log_blocked_resource_without_private_url(db, monkeypatch, capsys):
+    subscribe(db)
+
+    def session(cinema, *, budget):
+        page = Mock()
+        budget.attach(page, "cinepolis.com")
+        observe = page.context.on.call_args.args[1]
+        response = Mock(status=403, url="https://other.example/private")
+        response.request.resource_type = "image"
+        observe(response)
+        assert budget.error is None
+        response.url = "https://assets.cinepolis.com/private?token=secret"
+        response.request.resource_type = "script"
+        observe(response)
+        response.url = "https://cinepolis.com/unrelated"
+        observe(response)
+        raise ValueError("Timeout with private details")
+
+    monkeypatch.setattr(worker, "cinema_session", session)
+    assert worker.main(["--once", "--db", str(db)]) == 1
+    logs = capsys.readouterr().out
+    assert "chain=cinepolis http=403 host=assets.cinepolis.com resource=script" in logs
+    assert "reason=suspended" in logs
+    assert "private" not in logs and "secret" not in logs and "unrelated" not in logs
+
+
 def test_suspension_persists_and_resume_is_offline(db, monkeypatch, capsys):
     subscribe(db, chain="cinemark", url=CINEMARK)
     subscribe(db)

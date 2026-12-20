@@ -39,6 +39,10 @@ def test_subrequest_stops_browser_traffic(status, error):
                 assert budget.used == 2
                 with pytest.raises(error):
                     budget.check()
+                if status in (403, 429):
+                    expected = f"http={status} host=127.0.0.1 resource=fetch"
+                    assert budget.error.response_summary == expected
+                    assert str(budget.error) == expected
                 if status == 429:
                     assert budget.error.retry_after == "7200"
         finally:
