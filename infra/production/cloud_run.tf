@@ -9,7 +9,25 @@ variable "image_digest" {
   }
 }
 
+variable "enable_cinemark" {
+  description = "Offer Cinemark alerts and check confirmed subscriptions."
+  type        = bool
+  default     = true
+  nullable    = false
+}
+
+variable "enable_cinepolis" {
+  description = "Offer Cinépolis alerts and check confirmed subscriptions."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
 locals {
+  runtime_settings = merge(local.mail_settings, {
+    SUSCINE_ENABLE_CINEMARK  = tostring(var.enable_cinemark)
+    SUSCINE_ENABLE_CINEPOLIS = tostring(var.enable_cinepolis)
+  })
   release_image = var.image_digest == null ? null : "${local.image}@${var.image_digest}"
 }
 
@@ -42,7 +60,7 @@ resource "google_cloud_run_v2_service" "viewer" {
       args    = concat(["serve", "--bind", "0.0.0.0", "--firestore-project", var.project_id], var.mail == null ? [] : ["--email"])
 
       dynamic "env" {
-        for_each = local.mail_settings
+        for_each = local.runtime_settings
         content {
           name  = env.key
           value = env.value
@@ -112,7 +130,7 @@ resource "google_cloud_run_v2_job" "worker" {
         args  = concat(["worker", "--once", "--firestore-project", var.project_id], var.mail == null ? [] : ["--send"])
 
         dynamic "env" {
-          for_each = local.mail_settings
+          for_each = local.runtime_settings
           content {
             name  = env.key
             value = env.value

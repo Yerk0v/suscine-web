@@ -678,3 +678,22 @@ def test_cloud_client_uses_selected_project_and_closes(firestore_store, monkeypa
     assert worker.main(["--firestore-project", "real-project", "--plan"]) == 1
     client.assert_called_once_with(project="real-project")
     client.return_value.close.assert_called_once()
+
+
+def test_cinemark_only_keeps_paused_chain_alerts(alert_store, db, monkeypatch):
+    subscribe(alert_store)
+    subscribe(alert_store, chain="cinemark", url=CINEMARK)
+    monkeypatch.setenv("SUSCINE_ENABLE_CINEPOLIS", "false")
+    assert worker.plan(alert_store, TODAY, 1) == [Lookup(DAY, "cinemark", "North", "example")]
+    read = Mock(return_value=capture("North", DAY, "12:00", cinemark=True))
+    session = Mock(return_value=nullcontext(read))
+    monkeypatch.setattr(worker, "movie_session", session)
+    assert worker.cycle(alert_store, 1, 8000, None)
+    session.assert_called_once_with("North", "example", DAY, budget=ANY)
+    monkeypatch.setenv("SUSCINE_ENABLE_CINEMARK", "false")
+    assert worker.plan(alert_store, TODAY, 1) == []
+    monkeypatch.setenv("SUSCINE_ENABLE_CINEPOLIS", "true")
+    assert worker.plan(alert_store, TODAY, 1) == [Lookup(DAY, "cinepolis", "North")]
+    monkeypatch.setenv("SUSCINE_ENABLE_CINEPOLIS", "invalid")
+    with pytest.raises(ValueError):
+        worker.plan(alert_store, TODAY, 1)

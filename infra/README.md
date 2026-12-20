@@ -326,6 +326,24 @@ confirmed alerts exist. For the first manual run, verify the database is
 empty and expect zero lookups. Check anonymous access is denied and verify
 the viewer with an authorized identity before the [controlled trial](../docs/architecture.md#how-to-validate-the-migration).
 
+## Cinema chains
+
+Production Terraform defaults to `enable_cinemark = true` and
+`enable_cinepolis = false`. The viewer and worker receive the same flags.
+Deploy an image that supports these settings before relying on them.
+Older releases through v0.4.2 ignore the flags. Keep the scheduler paused
+during rollout and rollback, and verify the worker plan before enabling it.
+
+The flags control catalog visibility, new subscriptions, edits, worker
+lookups and notification delivery. Existing private links still allow
+viewing and cancellation. Re-enabling a chain preserves its saved alerts,
+suspensions and cooldowns. Review pending deliveries before enabling mail.
+
+A successful browser fixture test checks the runtime and parsing only.
+Before live collection, review provider access and
+[Cloud Run outbound networking](https://docs.cloud.google.com/run/docs/configuring/static-outbound-ip).
+Google advises against scraping through its shared address pool.
+
 ## Email and scheduling
 
 The first image plan keeps both switches off. After manual testing, review

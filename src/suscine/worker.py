@@ -28,7 +28,7 @@ from suscine.limits import (
 from suscine.mail import Mail
 from suscine.notify import notify
 from suscine.repository import Repository, repository_for
-from suscine.runtime import open_store, storage_options
+from suscine.runtime import enabled_chains, open_store, storage_options
 
 
 @dataclass(frozen=True, order=True)
@@ -50,7 +50,8 @@ def log(message: str) -> None:
 
 def plan(database: Path | Repository, today: date, days: int) -> list[Lookup]:
     store = repository_for(database)
-    watches = store.confirmed_alerts()
+    enabled = enabled_chains()
+    watches = [watch for watch in store.confirmed_alerts() if watch.chain in enabled]
     known = {"cinemark": set(), "cinepolis": set()}
     if any(w.cinemas == [""] for w in watches):
         known = store.monitored_venues()
@@ -274,7 +275,11 @@ def main(argv: list[str]) -> int:
 def _run(args: argparse.Namespace, store: Repository) -> int:
     if args.plan:
         jobs = plan(store, datetime.now(SANTIAGO).date(), args.days)
+        enabled = enabled_chains()
         for chain, policy in store.load_worker_state():
+            if chain not in enabled:
+                log(f"chain={chain} status=disabled")
+                continue
             reason = policy.reason(datetime.now(UTC)) or "ready"
             log(f"chain={chain} status={reason} request_limit={args.max_requests}")
         for job in jobs:
@@ -283,6 +288,8 @@ def _run(args: argparse.Namespace, store: Repository) -> int:
         return 0
     mail = Mail.load() if args.send else None
     if args.resume:
+        if args.resume not in enabled_chains():
+            raise ValueError("Cannot resume a disabled chain")
         with store.worker_session() as session:
             if session is None:
                 log("worker=already_running")
