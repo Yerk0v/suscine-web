@@ -452,7 +452,7 @@ checking one test address. To rotate, update the version IDs and verify
 both senders before disabling old versions. To disable email, set `mail`
 back to `null` and review removal of the grants, variables and send flags.
 
-### Hourly worker
+### Worker schedule
 
 The [scheduler](production/scheduler.tf) uses [São Paulo](https://docs.cloud.google.com/scheduler/docs/locations)
 for the trigger and targets the worker in the application region. It starts
@@ -462,10 +462,68 @@ After the controlled trial, keep `enable_worker_egress = true`. Setting
 `enable_schedule = true` grants
 `suscine-scheduler` the invoker role on the worker job and resumes the
 [OAuth trigger](https://docs.cloud.google.com/run/docs/execute/jobs-on-schedule)
-at the top of each UTC hour. Scheduler retries are disabled. Check the
+at the top of each UTC hour by default. Scheduler retries are disabled. Check the
 worker execution logs for completion, since a successful trigger only
 confirms that Cloud Run accepted the request.
 
 Set `enable_schedule = false` to pause future triggers and remove the grant.
 An execution already in progress can finish. Disabling email alone still
 allows collection.
+
+#### Change the production interval
+
+Cloud Scheduler starts one `worker --once` execution per trigger. The
+local `--interval` option only controls a continuously running worker.
+No image build or Cloud Run revision is needed to change the schedule.
+The existing job keeps its `-hourly` name to avoid replacing it.
+
+1. In GitHub, open **Settings → Environments → production → Environment
+   variables**. Set `SUSCINE_WORKER_INTERVAL_MINUTES` to a number below.
+   Editing it alone leaves the running schedule unchanged.
+2. From the repository root, run `scripts/plan-production.sh` using a
+   checkout with this feature. The script reads the variable with `gh`
+   and passes it to Terraform as `worker_interval_minutes`. It stops
+   without applying changes if the variable is missing or invalid.
+3. Review the plan. For an interval change, expect only an in-place
+   change to `google_cloud_scheduler_job.worker[0].schedule`. If anything
+   else changes, check your local inputs before proceeding. Apply only
+   the freshly reviewed plan.
+
+```sh
+terraform -chdir=infra/production apply production.tfplan
+gcloud scheduler jobs describe scin-prod-hourly --location=southamerica-east1 \
+  --project=suscine-side-project --format='value(state,schedule,scheduleTime)'
+```
+
+| Minutes | UTC trigger times |
+| --- | --- |
+| 30 | At minutes 00 and 30 of every hour |
+| 60 (default) | At minute 00 of every hour |
+| 120, 180, 240, 360, 480, 720 | Every 2, 3, 4, 6, 8 or 12 hours from midnight |
+| 1440 | Daily at midnight |
+
+Thirty minutes doubles scheduled starts from 24 to 48 per day. Actual
+cinema requests depend on confirmed alerts and worker limits. To return
+to hourly runs, set the variable to `60` and repeat the plan and apply.
+Use `enable_schedule = false` to pause, never a zero interval.
+
+#### Production settings
+
+Keep the existing GitHub controls for image publication. The repository
+variable `SUSCINE_PUBLISH_IMAGES` gates publication. The `production`
+environment holds `GCP_WIF_PROVIDER`, `GCP_DEPLOYER`, `SUSCINE_IMAGE` and
+the new interval. The image workflow does not run Terraform.
+
+The planning script needs the initialized production backend, GitHub CLI
+access to environment variables and the current deployment inputs in
+`infra/production/production.tfvars` (ignored by Git). Keep the project,
+region, environment, deployed image digest, network, public access,
+chain flags, schedule switch and mail settings there. Update this file
+when rolling out a new digest or changing those settings. Store only
+the HTTPS origin and secret version numbers in `mail`. Gmail credentials
+stay in Secret Manager.
+
+Use the script for subsequent production plans. A plain Terraform plan
+does not read GitHub or load `production.tfvars` automatically. Omitting
+the interval resets the desired schedule to the hourly default. Discard
+saved plans after use and regenerate if any input changes.

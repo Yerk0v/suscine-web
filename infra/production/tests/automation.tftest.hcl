@@ -149,3 +149,63 @@ run "cinepolis_only" {
     error_message = "The viewer and worker must use the same chain flags without email."
   }
 }
+
+run "every_half_hour" {
+  command = plan
+  variables {
+    enable_worker_egress    = true
+    enable_schedule         = true
+    worker_interval_minutes = 30
+  }
+  assert {
+    condition = (
+      google_cloud_scheduler_job.worker[0].schedule == "0,30 * * * *" &&
+      google_cloud_scheduler_job.worker[0].name == "scin-prod-hourly" &&
+      !google_cloud_scheduler_job.worker[0].paused &&
+      google_cloud_run_v2_job.worker[0].template[0].template[0].containers[0].args == tolist(["worker", "--once", "--firestore-project", var.project_id])
+    )
+    error_message = "Start the same single-cycle worker at minutes 00 and 30."
+  }
+}
+
+run "two_hours_while_paused" {
+  command = plan
+  variables {
+    worker_interval_minutes = 120
+  }
+  assert {
+    condition = (
+      google_cloud_scheduler_job.worker[0].schedule == "0 */2 * * *" &&
+      google_cloud_scheduler_job.worker[0].paused &&
+      length(google_cloud_run_v2_job_iam_member.scheduler) == 0
+    )
+    error_message = "Changing the interval must leave a paused schedule paused."
+  }
+}
+
+run "once_daily" {
+  command = plan
+  variables {
+    worker_interval_minutes = 1440
+  }
+  assert {
+    condition     = google_cloud_scheduler_job.worker[0].schedule == "0 0 * * *"
+    error_message = "Run daily at midnight UTC."
+  }
+}
+
+run "reject_short_interval" {
+  command = plan
+  variables {
+    worker_interval_minutes = 5
+  }
+  expect_failures = [var.worker_interval_minutes]
+}
+
+run "reject_uneven_interval" {
+  command = plan
+  variables {
+    worker_interval_minutes = 90
+  }
+  expect_failures = [var.worker_interval_minutes]
+}
