@@ -1,3 +1,10 @@
+variable "public_viewer" {
+  description = "Allow unauthenticated HTTPS access to the viewer after a private rollout."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
 variable "image_digest" {
   description = "Published Suscine image digest. Leave unset until the first image exists."
   type        = string
@@ -43,7 +50,7 @@ resource "google_cloud_run_v2_service" "viewer" {
   project              = var.project_id
   location             = var.region
   name                 = "${module.names.prefix}-web"
-  invoker_iam_disabled = false
+  invoker_iam_disabled = var.public_viewer
   deletion_protection  = true
 
   scaling {
@@ -57,7 +64,7 @@ resource "google_cloud_run_v2_service" "viewer" {
     containers {
       image   = local.release_image
       command = ["suscine"]
-      args    = concat(["serve", "--bind", "0.0.0.0", "--firestore-project", var.project_id], var.mail == null ? [] : ["--email"])
+      args    = concat(["serve", "--cloud", "--bind", "0.0.0.0", "--firestore-project", var.project_id], var.mail == null ? [] : ["--email"])
 
       dynamic "env" {
         for_each = local.runtime_settings

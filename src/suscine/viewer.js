@@ -5,6 +5,7 @@ const end = byId("end");
 const editor = byId("editor");
 const alerts = new Map();
 let directory = {};
+const cloud = /*CLOUD*/false;
 const emailEnabled = /*EMAIL*/false;
 const live = captures === null;
 const picker = byId("picker");
@@ -80,7 +81,8 @@ function showMovies() {
         const watched = [...alerts.values()].some(w => w.url === record.url);
         const mark = element("span", watched ? "✓" : "+");
         if (watched) mark.className = "watching";
-        button.append(posterArt(record.url), heading, mark);
+        button.append(posterArt(record.url), heading);
+        if (!cloud || emailEnabled || watched) button.append(mark);
         if (posters.has(record.url)) {
             const image = document.createElement("img");
             image.alt = "";
@@ -115,6 +117,11 @@ function openEditor(record, id = null) {
     editing = id;
     const watch = alerts.get(id);
     byId("title").textContent = record.title;
+    const browsing = cloud && !emailEnabled && !watch;
+    byId("email").parentElement.hidden = browsing;
+    byId("email").disabled = browsing;
+    byId("save").hidden = browsing;
+    if (cloud && !emailEnabled) byId("mailHint").textContent = "La creación de alertas está en pausa.";
     if (emailEnabled) {
         byId("mailHint").textContent = watch?.delivery ? "Para cambiar tu correo, crea otra alerta."
             : watch ? "Esta alerta se guardó sin envío de correos."
@@ -123,7 +130,7 @@ function openEditor(record, id = null) {
     byId("email").readOnly = Boolean(watch?.delivery);
     byId("email").value = watch?.email || "";
     byId("save").textContent = watch ? "Guardar cambios" : "Crear alerta";
-    byId("schedule").open = false;
+    byId("schedule").open = browsing;
     picker.open = false;
     venueSearch.value = "";
     form.elements.mode.value = watch?.mode || "one";
@@ -443,6 +450,7 @@ byId("schedule").ontoggle = () => {
 form.onchange = updateForm;
 form.onsubmit = async event => {
     event.preventDefault();
+    if (cloud && !emailEnabled && !editing) return;
     const watch = preferences();
     if (!watch) return;
     for (const [id, other] of alerts) {
@@ -538,6 +546,14 @@ if (live) {
     byId("alertInfo").textContent = emailEnabled
         ? "Confirma tu correo para activar cada alerta. Puedes cancelarla cuando quieras."
         : "Alertas de este navegador. Guarda tu enlace privado para gestionar la alerta desde otro navegador. Aún no enviamos correos.";
+    if (cloud) {
+        byId("helpTitle").textContent = "Acerca de Suscine";
+        byId("about").setAttribute("aria-label", "Acerca de Suscine");
+        if (!emailEnabled) {
+            byId("alertInfo").textContent = "La creación de alertas está en pausa. Usa tu enlace privado para gestionar una alerta existente.";
+            byId("mailInfo").parentElement.textContent = "Consulta los horarios guardados en hora de Santiago. La creación de alertas está en pausa.";
+        }
+    }
     restoreAlerts().catch(() => { notice.textContent = "No se pudo acceder al almacenamiento local."; });
     window.addEventListener("hashchange", restoreAlerts);
     window.addEventListener("storage", event => {

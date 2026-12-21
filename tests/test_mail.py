@@ -279,3 +279,71 @@ def test_cleanup_expired_confirmation_and_santiago_cutoff(tmp_path):
     assert cleanup(database, now.replace(hour=12), apply=True)["subscriptions"] == 1
     assert not change_alert(path, "GET", token, None)
     assert not database.exists()
+
+
+def test_cloud_viewer_private_links(tmp_path, monkeypatch, capsys):
+    import httpx
+
+    from suscine.server import cloud_app
+
+    database = tmp_path / "test.db"
+    capture(database, "11:00")
+    mail = Mock()
+    monkeypatch.setenv("SUSCINE_PASSWORD", "local-only")
+    monkeypatch.delenv("SUSCINE_PUBLIC_URL", raising=False)
+    with pytest.raises(ValueError, match="SUSCINE_PUBLIC_URL"):
+        cloud_app(database, [], mail)
+
+    def client(sender=None):
+        return httpx.Client(
+            transport=httpx.WSGITransport(app=cloud_app(database, [], sender)),
+            base_url="https://unexpected.example",
+        )
+
+    payload = WATCH.model_dump(by_alias=True)
+    with client() as web:
+        page = web.get("/")
+        assert "const cloud = true" in page.text
+        assert page.headers["referrer-policy"] == "no-referrer"
+        assert page.headers["x-frame-options"] == "DENY"
+        assert web.get("/api/schedules").status_code == 404
+        assert web.post("/api/token").status_code == 404
+        assert web.post("/subscriptions", json=payload).status_code == 403
+        assert web.get("/subscriptions").status_code == 404
+        assert web.options("/subscriptions").status_code == 405
+        feed = web.get("/cartelera.json")
+        assert feed.status_code == 200
+        assert (
+            web.get("/cartelera.json", headers={"If-None-Match": feed.headers["etag"]}).status_code
+            == 304
+        )
+
+    monkeypatch.setenv("SUSCINE_PUBLIC_URL", "https://alerts.example")
+    with client(mail) as web:
+        created = web.post("/subscriptions", json=payload)
+        assert created.status_code == 201
+        token = created.json()["token"]
+        body = mail.send.call_args.args[2]
+        assert f"https://alerts.example/#alerta={token}" in body
+        challenge = body.split("&confirmar=")[1].split()[0]
+        assert challenge not in created.text
+
+    with client() as web:
+        headers = {"X-Subscription-Token": token}
+        confirmation = {"X-Subscription-Token": challenge}
+        assert web.get("/subscriptions", headers=confirmation).status_code == 404
+        assert web.post("/subscriptions/confirm", headers=headers).status_code == 404
+        assert web.post("/subscriptions/confirm", headers=confirmation).status_code == 200
+        assert web.post("/subscriptions/confirm", headers=confirmation).status_code == 404
+        assert (
+            web.delete("/subscriptions", headers={"X-Subscription-Token": "a" * 43}).status_code
+            == 404
+        )
+        alert = web.get("/subscriptions", headers=headers)
+        assert alert.headers["cache-control"] == "no-store"
+        assert alert.json()["delivery"] == "active"
+        assert WATCH.email not in web.get("/cartelera.json").text
+        assert web.delete("/subscriptions", headers=headers).status_code == 200
+        assert web.get("/subscriptions", headers=headers).status_code == 404
+    logs = str(capsys.readouterr())
+    assert all(value not in logs for value in (WATCH.email, token, challenge))

@@ -4,6 +4,8 @@ import hashlib
 import json
 import sys
 from functools import partial
+from http import HTTPStatus
+from http.client import HTTPMessage
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Lock
@@ -11,7 +13,7 @@ from urllib.parse import quote, urlsplit
 
 from suscine.auth import LIFETIME, Auth
 from suscine.feed import read_feed
-from suscine.mail import Mail
+from suscine.mail import Mail, public_origin
 from suscine.repository import Repository, repository_for
 from suscine.runtime import enabled_chains
 from suscine.subscriptions import ConfirmationLimit, DuplicateAlert, Subscription
@@ -19,7 +21,7 @@ from suscine.subscriptions import ConfirmationLimit, DuplicateAlert, Subscriptio
 TEMPLATE = Path(__file__).with_name("template.html")
 
 
-def render_page(payload: str = "null", email: bool = False) -> str:
+def render_page(payload: str = "null", email: bool = False, cloud: bool = False) -> str:
     """Inline local assets for both the server and the offline HTML export."""
     html = TEMPLATE.read_text(encoding="utf-8")
     logo = TEMPLATE.with_name("logo.svg").read_text(encoding="utf-8").strip()
@@ -30,6 +32,7 @@ def render_page(payload: str = "null", email: bool = False) -> str:
     )
     html = html.replace("/*STYLES*/", styles).replace("/*SCRIPT*/", scripts)
     html = html.replace("/*EMAIL*/false", json.dumps(email))
+    html = html.replace("/*CLOUD*/false", json.dumps(cloud))
     return html.replace("/*CAPTURES*/", payload)
 
 
@@ -105,76 +108,46 @@ class PublicCatalog:
             return response
 
 
-class ScheduleHandler(BaseHTTPRequestHandler):
-    timeout = 15
-    server_version = "Suscine"
-    sys_version = ""
+SECURITY_HEADERS = [
+    ("X-Content-Type-Options", "nosniff"),
+    ("X-Frame-Options", "DENY"),
+    ("Referrer-Policy", "no-referrer"),
+]
 
-    feed_summary: str | None = None
 
-    def __init__(
-        self,
-        *args,
-        database: Path | Repository,
-        auth: Auth | None,
-        exports: list[Path],
-        mail: Mail | None = None,
-        catalog: PublicCatalog | None = None,
-        **kwargs,
-    ):
-        self.catalog = catalog or PublicCatalog(database, exports)
-        self.auth = auth
-        self.mail = mail
-        self.exports = self.catalog.exports
-        self.store = repository_for(database)
-        super().__init__(*args, **kwargs)
+class Routes:
+    """Shared viewer routes for the local HTTP handler and Cloud Run WSGI app."""
 
-    def log_error(self, format, *args):
-        # BaseHTTPRequestHandler includes raw request lines in parsing errors.
-        self.log_message("request_error")
+    cloud = False
 
-    def log_message(self, format, *args):
-        print(format % args, file=sys.stderr, flush=True)
-
-    def log_request(self, code="-", size="-") -> None:
-        if self.feed_summary:
-            outcome = "ok" if code in (200, 304) else "failed"
-            self.log_message("schedule_refresh=%s http=%s %s", outcome, code, self.feed_summary)
-            self.feed_summary = None
-        else:
-            method = self.command if self.command in {"GET", "POST", "PUT", "DELETE"} else "other"
-            self.log_message("method=%s http=%s", method, code)
-
-    def end_headers(self):
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("X-Frame-Options", "DENY")
-        self.send_header("Referrer-Policy", "no-referrer")
-        super().end_headers()
-
-    def respond(self, status: int, body: str, content_type: str, etag: str | None = None) -> None:
-        if etag and self.headers.get("If-None-Match") == etag:
-            self.send_response(304)
-            self.send_header("ETag", etag)
-            self.end_headers()
-            return
-        data = body.encode("utf-8")
-        self.send_response(status)
+    def respond(self, status: int, body: str, content_type: str, etag: str | None = None):
+        headers = [("Cache-Control", "no-store")]
         if etag:
-            self.send_header("ETag", etag)
-        self.send_header("Content-Type", f"{content_type}; charset=utf-8")
-        self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-store")
+            headers.append(("ETag", etag))
+            if self.headers.get("If-None-Match") == etag:
+                self.write_response(304, headers, b"")
+                return
+        data = body.encode("utf-8")
+        headers.append(("Content-Type", f"{content_type}; charset=utf-8"))
+        headers.append(("Content-Length", str(len(data))))
         if status == 429:
-            self.send_header("Retry-After", "3600")
+            headers.append(("Retry-After", "3600"))
         if status == 401:
-            self.send_header(
-                "WWW-Authenticate",
-                'Basic realm="Suscine", charset="UTF-8"' if self.command == "POST" else "Bearer",
+            challenge = (
+                'Basic realm="Suscine", charset="UTF-8"' if self.command == "POST" else "Bearer"
             )
-        self.end_headers()
-        self.wfile.write(data)
+            headers.append(("WWW-Authenticate", challenge))
+        self.write_response(status, headers, data)
 
     def subscription(self) -> None:
+        if (
+            self.cloud
+            and not self.mail
+            and self.command == "POST"
+            and self.path == "/subscriptions"
+        ):
+            self.respond(403, '{"error":"Signups disabled"}', "application/json")
+            return
         token = self.headers.get("X-Subscription-Token", "")
         watch = None
         poster = None
@@ -204,9 +177,7 @@ class ScheduleHandler(BaseHTTPRequestHandler):
                     if movie is None:
                         raise ValueError("Unknown movie")
                     poster = movie.get("poster_url")
-            result = self.store.change_alert(
-                method, token, watch, self.mail, self.server.server_port, poster
-            )
+            result = self.store.change_alert(method, token, watch, self.mail, self.port, poster)
         except ConfirmationLimit:
             self.respond(429, '{"error":"Confirmation limit reached"}', "application/json")
         except DuplicateAlert:
@@ -273,7 +244,9 @@ class ScheduleHandler(BaseHTTPRequestHandler):
                 return
             self.respond(200, json.dumps(venues), "application/json")
         elif path == "/":
-            self.respond(200, render_page(email=self.mail is not None), "text/html")
+            self.respond(
+                200, render_page(email=self.mail is not None, cloud=self.cloud), "text/html"
+            )
         elif path in {"/api/schedules", "/cartelera.json"}:
             if path == "/api/schedules" and (
                 self.auth is None or not self.auth.accepts(self.headers.get("Authorization", ""))
@@ -292,6 +265,132 @@ class ScheduleHandler(BaseHTTPRequestHandler):
             self.respond(200, body, "application/json", etag)
         else:
             self.send_error(404)
+
+
+class ScheduleHandler(Routes, BaseHTTPRequestHandler):
+    timeout = 15
+    server_version = "Suscine"
+    sys_version = ""
+
+    feed_summary: str | None = None
+
+    def __init__(
+        self,
+        *args,
+        database: Path | Repository,
+        auth: Auth | None,
+        exports: list[Path],
+        mail: Mail | None = None,
+        catalog: PublicCatalog | None = None,
+        **kwargs,
+    ):
+        self.catalog = catalog or PublicCatalog(database, exports)
+        self.auth = auth
+        self.mail = mail
+        self.exports = self.catalog.exports
+        self.store = repository_for(database)
+        super().__init__(*args, **kwargs)
+
+    @property
+    def port(self):
+        return self.server.server_port
+
+    def log_error(self, format, *args):
+        # BaseHTTPRequestHandler includes raw request lines in parsing errors.
+        self.log_message("request_error")
+
+    def log_message(self, format, *args):
+        print(format % args, file=sys.stderr, flush=True)
+
+    def log_request(self, code="-", size="-") -> None:
+        if self.feed_summary:
+            outcome = "ok" if code in (200, 304) else "failed"
+            self.log_message("schedule_refresh=%s http=%s %s", outcome, code, self.feed_summary)
+            self.feed_summary = None
+        else:
+            method = self.command if self.command in {"GET", "POST", "PUT", "DELETE"} else "other"
+            self.log_message("method=%s http=%s", method, code)
+
+    def end_headers(self):
+        for name, value in SECURITY_HEADERS:
+            self.send_header(name, value)
+        super().end_headers()
+
+    def write_response(self, status, headers, data):
+        self.send_response(status)
+        for name, value in headers:
+            self.send_header(name, value)
+        self.end_headers()
+        self.wfile.write(data)
+
+
+class CloudRequest(Routes):
+    cloud = True
+    auth = None
+    feed_summary = None
+
+    def __init__(self, environ, catalog, mail, start_response):
+        self.catalog = catalog
+        self.exports = catalog.exports
+        self.store = catalog.store
+        self.mail = mail
+        self.start_response = start_response
+        self.port = int(environ["SERVER_PORT"])
+        self.command = environ["REQUEST_METHOD"]
+        self.path = environ["PATH_INFO"]
+        self.rfile = environ["wsgi.input"]
+        self.headers = HTTPMessage()
+        for name in ("Content-Type", "Content-Length", "If-None-Match", "X-Subscription-Token"):
+            key = name.upper().replace("-", "_")
+            if not key.startswith("CONTENT_"):
+                key = "HTTP_" + key
+            if key in environ:
+                self.headers[name] = environ[key]
+
+    def run(self):
+        methods = {
+            "GET": self.do_GET,
+            "POST": self.do_POST,
+            "PUT": self.do_PUT,
+            "DELETE": self.do_DELETE,
+        }
+        if self.path not in {
+            "/",
+            "/healthz",
+            "/readyz",
+            "/cines.json",
+            "/cartelera.json",
+            "/subscriptions",
+            "/subscriptions/confirm",
+        }:
+            self.send_error(404)
+        elif self.command not in methods:
+            self.send_error(405)
+        else:
+            methods[self.command]()
+        if self.feed_summary:
+            outcome = "ok" if self.status in (200, 304) else "failed"
+            print(f"schedule_refresh={outcome} http={self.status} {self.feed_summary}", flush=True)
+        return [self.data]
+
+    def send_error(self, status):
+        self.respond(status, json.dumps({"error": HTTPStatus(status).phrase}), "application/json")
+
+    def write_response(self, status, headers, data):
+        self.data = data
+        self.status = status
+        self.start_response(f"{status} {HTTPStatus(status).phrase}", [*SECURITY_HEADERS, *headers])
+
+
+def cloud_app(database, exports, mail=None):
+    if mail and not public_origin():
+        raise ValueError("Cloud email requires SUSCINE_PUBLIC_URL")
+    catalog = PublicCatalog(database, exports)
+
+    def application(environ, start_response):
+        return CloudRequest(environ, catalog, mail, start_response).run()
+
+    return application
 
 
 def local_server(

@@ -220,6 +220,11 @@ def main() -> int:
         parser = argparse.ArgumentParser(prog="suscine serve", description="Local schedule viewer")
         storage_options(parser)
         parser.add_argument("--port", type=int, default=os.getenv("PORT", "8000"))
+        parser.add_argument(
+            "--cloud",
+            action="store_true",
+            help="Serve the Cloud Run viewer with the private API disabled",
+        )
         parser.add_argument("--bind", choices=["127.0.0.1", "0.0.0.0"], default="127.0.0.1")
         parser.add_argument("--email", action="store_true", help="Send Gmail confirmations")
         parser.add_argument(
@@ -236,12 +241,27 @@ def main() -> int:
         try:
             password = os.environ.get("SUSCINE_PASSWORD")
             with open_store(args) as store:
+                mail = Mail.load() if args.email else None
+                if args.cloud:
+                    import waitress
+
+                    from suscine.server import cloud_app
+
+                    waitress.serve(
+                        cloud_app(store, args.cinepolis, mail),
+                        host=args.bind,
+                        port=args.port,
+                        max_request_body_size=32769,
+                        max_request_header_size=16384,
+                        channel_timeout=30,
+                    )
+                    return 0
                 serve(
                     store,
                     args.port,
                     password,
                     args.cinepolis,
-                    Mail.load() if args.email else None,
+                    mail,
                     bind=args.bind,
                 )
         except (ValueError, OSError) as exc:
