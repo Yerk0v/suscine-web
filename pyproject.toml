@@ -1,6 +1,6 @@
 [project]
 name = "suscine"
-version = "0.5.0"
+version = "0.6.0"
 description = "Track Cinemark and Cinépolis showtimes in Chile and send email alerts"
 requires-python = ">=3.12,<3.13"
 dependencies = [
@@ -10,6 +10,7 @@ dependencies = [
     "pydantic>=2.11,<3",
     "pyjwt>=2.10,<3",
     "python-dotenv>=1,<2",
+    "waitress>=3.0.2,<4",
 ]
 
 [project.scripts]

@@ -311,7 +311,7 @@ of protected resources. To roll back, plan with the previous compatible digest.
 
 The [Cloud Run configuration](production/cloud_run.tf) keeps the
 [invoker IAM check](https://docs.cloud.google.com/run/docs/securing/managing-access)
-enabled and adds no viewer invocation grants. The viewer has an internet-reachable
+enabled by default and adds no viewer invocation grants. The viewer has an internet-reachable
 endpoint that requires authorization. Review inherited access before the trial.
 
 | Runtime | Initial settings |
@@ -325,6 +325,35 @@ scheduling stay off. The initial job lists planned lookups without opening
 a cinema site, saving schedules or sending mail. Check anonymous access is
 denied and verify the viewer with an authorized identity before the
 [controlled trial](../docs/architecture.md#how-to-validate-the-migration).
+
+## Public HTTPS viewer
+
+Use a release containing `serve --cloud`. Images through v0.5.0 do not
+recognize this option. Keep the current image digest, chain flags and
+worker network settings explicit on every plan, updating the digest when
+deploying the new release. Keep `mail = null` and `enable_schedule = false`
+during both stages.
+
+1. Deploy the compatible release privately with `public_viewer = false`.
+   Verify all traffic goes to the new revision and check for tagged URLs
+   pointing to older revisions. Remove any such tags before opening access.
+   Through the authorized proxy, check the catalog and open a movie.
+   Times should appear without an email field. Expect 403 on
+   `POST /subscriptions` and 404 on `GET /api/schedules` and `POST /api/token`.
+2. Review a second plan with `public_viewer = true`. Expect only the web
+   service's [invoker IAM check](https://docs.cloud.google.com/run/docs/authenticating/public)
+   to change. After approval and apply, open the service's HTTPS URL in
+   a signed-out browser and repeat the checks. Public requests can incur
+   Cloud Run and Firestore costs. Monitor usage before sharing the URL.
+
+Existing alert links work with their individual tokens. Anyone with the
+private link can manage that alert. Keep links out of logs and screenshots.
+When enabling [email](#email-and-scheduling) separately, use the verified HTTPS origin
+for both senders. Never derive links from incoming request headers.
+
+To close access, restore `public_viewer = false` and verify anonymous
+requests are denied before rolling back the image. For a rollback to
+v0.5.0 or earlier, also restore its matching private Terraform configuration.
 
 ## Cinema chains
 

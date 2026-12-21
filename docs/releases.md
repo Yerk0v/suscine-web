@@ -153,7 +153,8 @@ through bootstrap to revoke future impersonation.
 | 0.3.0 | Firestore adapter and emulator parity |
 | 0.4.0 | Firestore runtime, Terraform and approved image publishing |
 | 0.5.0 | First controlled cloud trial |
-| 0.6.0 | Operational monitoring and recovery drills |
+| 0.6.0 | Cloud viewer and opt-in public HTTPS access |
+| 0.7.0 | Operational monitoring and recovery drills |
 | 1.0.0 | Stable public contract after release candidate validation |
 
 These milestones guide planning. Choose each version from the actual

@@ -1,5 +1,36 @@
 # Changelog
 
+## [0.6.0](https://github.com/Yerk0v/suscine-web/releases/tag/v0.6.0) · 2026-12-20
+
+### Changes
+
+- Add `serve --cloud` for Cloud Run. Waitress serves the catalog, health
+  checks and individual alert routes. The JWT API stays local.
+- Show saved times without an email form while cloud email is off.
+  New signups return HTTP 403. Existing private links still support
+  confirmation, viewing, editing and cancellation.
+- Add the Terraform setting `public_viewer`. The viewer stays private
+  by default. Public access, email delivery and scheduling are separate
+  decisions.
+
+### Upgrade and limits
+
+No data migration is required. Run `uv sync --locked --inexact` locally
+or rebuild the image. Local `serve` behavior is unchanged.
+
+Deploy the v0.6.0 image with its matching Terraform configuration.
+Older images cannot start with `--cloud`. Preserve the worker network
+and chain settings. Keep email and scheduling off during the
+[private verification and public rollout](infra/README.md#public-https-viewer).
+Cloud email requires a trusted HTTPS origin in `SUSCINE_PUBLIC_URL`.
+Public requests can incur Cloud Run and Firestore costs.
+
+### Rollback
+
+Set `public_viewer = false` and verify anonymous access is denied.
+Restore the v0.5.0 image digest together with its private Terraform
+configuration. Preserve the worker network and chain settings.
+
 ## [0.5.0](https://github.com/Yerk0v/suscine-web/releases/tag/v0.5.0) · 2026-12-20
 
 ### Changes
