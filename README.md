@@ -74,7 +74,8 @@ uv run suscine serve --port 8080
 Open [your local catalog](http://127.0.0.1:8080/). To add another cinema,
 run a [Cinemark](docs/reference.md#collect-a-cinemark-schedule-for-one-date)
 or [Cinépolis](docs/reference.md#cinépolis-chile-cli) collection command
-in a second terminal with the same database. The viewer refreshes every 15 seconds.
+in a second terminal with the same database. The local viewer refreshes every
+15 seconds and the cloud viewer every five minutes. Both pause in hidden tabs.
 
 ## Send email alerts
 

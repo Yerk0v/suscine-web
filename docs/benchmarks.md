@@ -166,8 +166,9 @@ counts first. The measurements do not predict production charges.
   before adding more complex query filters.
 - **Catalog refresh** queried the 10,000 schedules once. The cold request
   made four revision lookups. Each of the 50 unchanged refreshes made one.
-  Five continuously open tabs refreshing every 15 seconds could still
-  generate about 1,200 revision lookups per hour. Check actual traffic
+  With five continuously visible cloud tabs and an unchanged catalog,
+  five-minute polling means about 60 revision lookups per hour, down
+  from 1,200 at the previous 15-second interval. Check actual traffic
   before adding another cache.
 - **Collection** needs its own small trial. The benchmark bypasses real
   browser sessions, retries, worker lease renewal and Gmail. Use the

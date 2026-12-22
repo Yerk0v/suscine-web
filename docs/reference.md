@@ -470,8 +470,11 @@ can return older data. Look for the separate `collection=ok`, `partial` or
 `failed` summary in the browser command's terminal to check collection health.
 A skipped movie keeps its previous confirmed observation.
 
-The page requests the public listings
-every 15 seconds. Each GET rereads the configured files in read-only mode.
+The local viewer checks for updates every 15 seconds. The cloud viewer
+checks every five minutes per visible tab. Both pause polling in hidden tabs,
+refresh when the tab becomes visible and retry failed reads after 15
+seconds while visible. These checks read saved listings and never start a
+collection cycle.
 Replace a Cinépolis export at the same path to refresh its schedules. The selected movie shows its last confirmation
 time in Santiago. A failed read leaves the last view visible with a warning.
 An unchanged public feed returns HTTP 304 with no response body. The server
