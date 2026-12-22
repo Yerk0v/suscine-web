@@ -30,6 +30,30 @@ variable "enable_cinepolis" {
   nullable    = false
 }
 
+variable "worker_max_requests" {
+  description = "Browser request budget per chain per worker cycle."
+  type        = number
+  default     = 1000
+  nullable    = false
+
+  validation {
+    condition     = var.worker_max_requests >= 1 && floor(var.worker_max_requests) == var.worker_max_requests
+    error_message = "Use a positive whole number for the request budget."
+  }
+}
+
+variable "worker_lookahead_days" {
+  description = "Days including today for any-date subscriptions."
+  type        = number
+  default     = 7
+  nullable    = false
+
+  validation {
+    condition     = contains(range(1, 15), var.worker_lookahead_days)
+    error_message = "Choose a lookahead of 1 to 14 days."
+  }
+}
+
 locals {
   runtime_settings = merge(local.mail_settings, {
     SUSCINE_ENABLE_CINEMARK  = tostring(var.enable_cinemark)
@@ -147,6 +171,9 @@ resource "google_cloud_run_v2_job" "worker" {
         image = local.release_image
         args = concat(
           ["worker", var.enable_worker_egress ? "--once" : "--plan", "--firestore-project", var.project_id],
+          # Preserve the existing job when the CLI defaults are selected.
+          var.worker_max_requests == 1000 ? [] : ["--max-requests", tostring(var.worker_max_requests)],
+          var.worker_lookahead_days == 7 ? [] : ["--days", tostring(var.worker_lookahead_days)],
           var.enable_worker_egress && var.mail != null ? ["--send"] : []
         )
 
