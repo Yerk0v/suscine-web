@@ -23,6 +23,13 @@ run "production_settings" {
     enable_github_settings = true
   }
   assert {
+    condition = toset([
+      for permission in google_project_iam_custom_role.settings["Project"].permissions :
+      permission if startswith(permission, "datastore.")
+    ]) == toset(["datastore.databases.getMetadata"])
+    error_message = "Terraform needs Firestore database metadata only, without transaction or document permissions."
+  }
+  assert {
     condition = (
       google_iam_workload_identity_pool.settings[0].workload_identity_pool_id != google_iam_workload_identity_pool.github.workload_identity_pool_id &&
       google_iam_workload_identity_pool_provider.settings[0].attribute_condition == join(" && ", [
