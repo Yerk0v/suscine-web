@@ -4,6 +4,8 @@
 
 ### Changes
 
+- Retry an aborted Firestore schedule write once in a fresh transaction.
+  Recheck stored showtimes and events to avoid duplicate notifications.
 - Manage the worker interval, scheduling, cinema chains, email, browser
   request budget and any-date window through seven GitHub production
   variables. The default interval stays at 60 minutes.
@@ -15,8 +17,9 @@
 
 ### Upgrade and limits
 
-No data migration or application rollout is required. Publishing this
-release leaves the running image, schedule and access settings unchanged.
+No data migration is required. The settings workflow works with the existing
+v0.6.0 image. Deploy v0.7.0 to pick up the Firestore retry. Publishing
+alone leaves the running image, schedule and access settings unchanged.
 Editing a GitHub variable takes effect only after a Terraform apply.
 
 Follow the [one-time setup](infra/README.md#enable-the-settings-workflow)

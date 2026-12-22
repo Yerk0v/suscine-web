@@ -180,6 +180,26 @@ def test_injected_backend_does_not_require_local_files():
     assert backend.read_schedules.call_count == 2
 
 
+def test_capture_retries_aborted_transaction_once(firestore_store):
+    from google.api_core.exceptions import Aborted
+
+    store = firestore_store
+    save(store)
+    first = store.client.transaction()
+    second = store.client.transaction()
+
+    def abort(*args):
+        raise ValueError("Exhausted attempts") from Aborted("Transaction lock timeout")
+
+    first.get_all = abort
+    stamp = datetime.now(UTC)
+    with patch.object(store.client, "transaction", side_effect=[first, second]) as calls:
+        assert len(save(store, "20:00", observed=stamp)["events"]) == 1
+        assert calls.call_count == 2
+    assert save(store, "20:00", observed=stamp)["events"] == []
+    assert len(list(store.events())) == 1
+
+
 def test_concurrent_captures_emit_one_event(schedules):
     save(schedules)
     stamp = datetime.now(UTC) + timedelta(seconds=1)
