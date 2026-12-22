@@ -144,6 +144,13 @@ if needed. Never move an existing tag. To pause future publications, unset
 the repository switch and cancel any pending runs. Disable federation
 through bootstrap to revoke future impersonation.
 
+## Production settings
+
+The [manual settings workflow](../infra/README.md#enable-the-settings-workflow)
+has its own opt-in WIF identity. Publishing a release does not change
+runtime settings. Use a reviewed tag containing the configuration workflow
+when changing production variables.
+
 ## Proposed milestones
 
 | Version | Scope |

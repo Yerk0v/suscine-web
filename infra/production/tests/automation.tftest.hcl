@@ -209,3 +209,36 @@ run "reject_uneven_interval" {
   }
   expect_failures = [var.worker_interval_minutes]
 }
+
+run "custom_worker_limits" {
+  command = plan
+  variables {
+    enable_worker_egress  = true
+    worker_max_requests   = 350
+    worker_lookahead_days = 3
+  }
+  assert {
+    condition = google_cloud_run_v2_job.worker[0].template[0].template[0].containers[0].args == tolist([
+      "worker", "--once", "--firestore-project", var.project_id, "--max-requests", "350", "--days", "3"
+    ])
+    error_message = "Set both limits on the worker only."
+  }
+}
+
+run "reject_invalid_limits" {
+  command = plan
+  variables {
+    worker_max_requests   = 0
+    worker_lookahead_days = 15
+  }
+  expect_failures = [var.worker_max_requests, var.worker_lookahead_days]
+}
+
+run "reject_fractional_limits" {
+  command = plan
+  variables {
+    worker_max_requests   = 3.5
+    worker_lookahead_days = 1.5
+  }
+  expect_failures = [var.worker_max_requests, var.worker_lookahead_days]
+}

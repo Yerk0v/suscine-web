@@ -98,7 +98,8 @@ Bootstrap grants none of these accounts project roles, state access or
 permissions on application resources. The production root grants the
 deployer write access to the Suscine image repository and the viewer and
 worker access to the application database. Keep the state
-bucket and identity policy under owner control. A future Terraform workflow needs a separate identity.
+bucket and identity policy under owner control. The optional
+[settings workflow](#enable-the-settings-workflow) has a separate identity.
 
 ### GitHub Workload Identity Federation
 
@@ -106,7 +107,7 @@ bucket and identity policy under owner control. A future Terraform workflow need
 lets a job exchange a GitHub OIDC token for short-lived credentials.
 No service account key files are needed. The [provider](bootstrap/identity.tf)
 is disabled by default and the impersonation binding is absent. If enabled,
-only the deployer receives a `roles/iam.workloadIdentityUser` binding.
+this release pool grants `roles/iam.workloadIdentityUser` only on the deployer.
 The trust condition checks these [GitHub claims](https://docs.github.com/en/actions/reference/security/oidc)
 together.
 
@@ -472,58 +473,95 @@ allows collection.
 
 #### Change the production interval
 
-Cloud Scheduler starts one `worker --once` execution per trigger. The
-local `--interval` option only controls a continuously running worker.
-No image build or Cloud Run revision is needed to change the schedule.
-The existing job keeps its `-hourly` name to avoid replacing it.
+Go to **GitHub → Settings → Environments → production → Environment variables**.
+Set `SUSCINE_WORKER_INTERVAL_MINUTES` to `30` for minutes 00 and 30, or
+`60` to return to hourly runs. Longer options are 120, 180, 240, 360, 480,
+720 and 1440 minutes, starting at midnight UTC. The `-hourly` job ID stays
+the same. Thirty minutes doubles scheduled starts from 24 to 48 per day.
 
-1. In GitHub, open **Settings → Environments → production → Environment
-   variables**. Set `SUSCINE_WORKER_INTERVAL_MINUTES` to a number below.
-   Editing it alone leaves the running schedule unchanged.
-2. From the repository root, run `scripts/plan-production.sh` using a
-   checkout with this feature. The script reads the variable with `gh`
-   and passes it to Terraform as `worker_interval_minutes`. It stops
-   without applying changes if the variable is missing or invalid.
-3. Review the plan. For an interval change, expect only an in-place
-   change to `google_cloud_scheduler_job.worker[0].schedule`. If anything
-   else changes, check your local inputs before proceeding. Apply only
-   the freshly reviewed plan.
+Editing a variable alone does nothing to GCP. Use the manual workflow or
+the local planner below. Both evaluate **all seven settings** together.
+No new application image is needed for a settings change.
+
+| Production variable | Initial value | Effect |
+| --- | --- | --- |
+| `SUSCINE_WORKER_INTERVAL_MINUTES` | `60` | Cloud Scheduler frequency. Local `--interval` is independent. |
+| `SUSCINE_ENABLE_SCHEDULE` | `true` | False pauses future starts and removes the scheduler invocation grant. |
+| `SUSCINE_ENABLE_CINEMARK` | `true` | Include Cinemark in the catalog and worker. |
+| `SUSCINE_ENABLE_CINEPOLIS` | `false` | Keep off until cloud collection is validated. |
+| `SUSCINE_ENABLE_EMAIL` | `true` | False closes cloud signups, stops sending and removes the four SMTP access grants. |
+| `SUSCINE_WORKER_MAX_REQUESTS` | `1000` | Positive browser request budget per chain per cycle. |
+| `SUSCINE_WORKER_LOOKAHEAD_DAYS` | `7` | 1–14 days including today for any-date alerts. Explicit date ranges keep their dates. |
+
+Use lowercase `true` or `false`. Pausing the worker leaves confirmations on
+when email is enabled. Turning email off leaves collection running when
+scheduling is enabled. Check pending deliveries before turning email back on.
+
+#### Enable the settings workflow
+
+The owner performs this setup once after the workflow reaches `main` and
+a reviewed release tag. Keep the release protections described above,
+including the sole required reviewer and no administrator bypass.
+The owner must be able to approve their own runs.
+
+1. Review [the separate settings identity](bootstrap/settings.tf). Initialize
+   the existing production bootstrap backend and retain the original deployment
+   flag. Run from the repository root.
+
+   ```sh
+   terraform -chdir=infra/bootstrap plan -var=project_id=suscine-side-project \
+     -var=enable_github_deployments=true -var=enable_github_settings=true \
+     -out=settings-bootstrap.tfplan
+   ```
+
+2. Expect a new pool, provider, account, custom roles and IAM grants.
+   [Cloud Scheduler permissions](https://docs.cloud.google.com/scheduler/docs/access-control#project-level_iam_management)
+   to pause and update jobs apply project-wide. Keep the project dedicated.
+   Resource bindings allow runtime updates and policy changes on the worker
+   job and two SMTP secrets. Treat this identity as privileged. It can act
+   as runtime accounts and write production state. Its bucket condition
+   allows listing names and limits object access to the production prefix.
+   The image publisher cannot impersonate it.
+3. After review, apply the saved bootstrap plan. Copy the
+   `settings_provider` output to the `GCP_SETTINGS_WIF_PROVIDER` variable
+   in the GitHub `production` environment. Keep both bootstrap switches
+   true on later plans. To disable settings automation, set only
+   `enable_github_settings` to false and review the removal plan.
+
+#### Run a settings change
+
+Open **Actions → Configure production → Run workflow** and select a
+reviewed numeric release tag containing the workflow. The default branch
+and v0.6.0 cannot run this workflow. Alternatively, use
+`gh workflow run configure.yml --ref "$tag" -f apply=false` with the tag
+in `$tag`. Start with a preview. The owner approves access to the protected
+environment for the plan. Review the Terraform diff in the plan job log.
+
+To request an apply, run with the checkbox selected or `-f apply=true`.
+After the plan finishes, review it before approving the second job.
+A no-change plan skips apply. The runner creates a fresh plan and checks
+that its inputs and changes match the reviewed fingerprint before applying
+it. A mismatch requires a new run. No state or plan files are uploaded
+as artifacts. Check the next trigger and the worker logs after applying.
+
+#### Local settings plan
+
+With the existing production backend initialized, Google credentials and
+GitHub CLI access to environment variables, run `scripts/plan-production.sh`.
+It reads the same seven variables. For a frequency change, expect only an
+in-place change to the Scheduler job. If the plan has changes and matches
+your intent, apply the reviewed file and discard it after use.
 
 ```sh
-terraform -chdir=infra/production apply production.tfplan
+terraform -chdir=infra/production apply settings.tfplan
 gcloud scheduler jobs describe scin-prod-hourly --location=southamerica-east1 \
   --project=suscine-side-project --format='value(state,schedule,scheduleTime)'
 ```
 
-| Minutes | UTC trigger times |
-| --- | --- |
-| 30 | At minutes 00 and 30 of every hour |
-| 60 (default) | At minute 00 of every hour |
-| 120, 180, 240, 360, 480, 720 | Every 2, 3, 4, 6, 8 or 12 hours from midnight |
-| 1440 | Daily at midnight |
-
-Thirty minutes doubles scheduled starts from 24 to 48 per day. Actual
-cinema requests depend on confirmed alerts and worker limits. To return
-to hourly runs, set the variable to `60` and repeat the plan and apply.
-Use `enable_schedule = false` to pause, never a zero interval.
-
-#### Production settings
-
-Keep the existing GitHub controls for image publication. The repository
-variable `SUSCINE_PUBLISH_IMAGES` gates publication. The `production`
-environment holds `GCP_WIF_PROVIDER`, `GCP_DEPLOYER`, `SUSCINE_IMAGE` and
-the new interval. The image workflow does not run Terraform.
-
-The planning script needs the initialized production backend, GitHub CLI
-access to environment variables and the current deployment inputs in
-`infra/production/production.tfvars` (ignored by Git). Keep the project,
-region, environment, deployed image digest, network, public access,
-chain flags, schedule switch and mail settings there. Update this file
-when rolling out a new digest or changing those settings. Store only
-the HTTPS origin and secret version numbers in `mail`. Gmail credentials
-stay in Secret Manager.
-
-Use the script for subsequent production plans. A plain Terraform plan
-does not read GitHub or load `production.tfvars` automatically. Omitting
-the interval resets the desired schedule to the hourly default. Discard
-saved plans after use and regenerate if any input changes.
+The [planner](../scripts/production.py) preserves the shared image digest
+and viewer access from state. It expects the existing dedicated worker
+network, the Cloud Run URL and reviewed SMTP version pins. Update those
+pins during a credential rotation, including when email is off. Only
+Secret Manager holds the credentials. Handle image upgrades, networking,
+domain changes and secret rotation with a separate owner-reviewed
+infrastructure plan. Plain Terraform commands do not load GitHub variables.
