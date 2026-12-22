@@ -65,7 +65,9 @@ locals {
       "cloudscheduler.jobs.pause", "cloudscheduler.jobs.update",
       "artifactregistry.repositories.get", "artifactregistry.repositories.getIamPolicy",
       "cloudscheduler.jobs.get", "compute.addresses.get", "compute.networks.get",
-      "compute.routers.get", "compute.subnetworks.get", "datastore.databases.get",
+      "compute.routers.get", "compute.subnetworks.get",
+      # Firestore uses databases.get for transactions. Terraform reads metadata.
+      "datastore.databases.getMetadata",
       "resourcemanager.projects.get", "resourcemanager.projects.getIamPolicy",
       "run.jobs.get", "run.jobs.getIamPolicy", "run.operations.get", "run.services.get",
       "secretmanager.secrets.get", "secretmanager.secrets.getIamPolicy",
