@@ -507,7 +507,15 @@ byId("about").onclick = () => byId("help").showModal();
 byId("browse").onclick = () => showSaved(false);
 byId("saved").onclick = () => showSaved(true);
 
+const refreshDelay = cloud ? 5 * 60_000 : 15_000;
+let refreshTimer;
+let refreshing = false;
+
 async function refresh() {
+    clearTimeout(refreshTimer);
+    if (document.hidden || refreshing) return;
+    refreshing = true;
+    let delay = refreshDelay;
     try {
         const headers = etag ? {"If-None-Match": etag} : {};
         const response = await fetch("/cartelera.json", {cache: "no-store", headers});
@@ -528,11 +536,13 @@ async function refresh() {
         }
         byId("status").textContent = records.length ? "" : "Aún no hay funciones guardadas.";
     } catch {
+        delay = 15_000;
         byId("status").textContent = captures?.length
             ? "No pudimos actualizar. Mostramos la última cartelera guardada."
             : "No pudimos cargar la cartelera. Reintentaremos en 15 segundos.";
     } finally {
-        setTimeout(refresh, 15000);
+        refreshing = false;
+        if (!document.hidden) refreshTimer = setTimeout(refresh, delay);
     }
 }
 
@@ -563,6 +573,7 @@ if (live) {
         }
     });
     byId("status").textContent = "Cargando cartelera…";
+    document.addEventListener("visibilitychange", refresh);
     refresh();
 } else {
     showMovies();

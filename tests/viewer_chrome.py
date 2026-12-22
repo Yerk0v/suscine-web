@@ -267,6 +267,50 @@ def test_paused_chain_keeps_cancellation_available(tmp_path, monkeypatch):
             thread.join()
 
 
+def test_cloud_catalog_pauses_and_resumes(page, viewer):
+    from suscine.server import render_page
+
+    page.route(
+        viewer, lambda route: route.fulfill(content_type="text/html", body=render_page(cloud=True))
+    )
+    requests = []
+
+    def catalog(route):
+        requests.append(route.request.headers.get("if-none-match"))
+        if len(requests) == 1:
+            route.fulfill(json=[MOVIE], headers={"ETag": '"current"'})
+        else:
+            route.fulfill(status=304)
+
+    page.route("**/cartelera.json", catalog)
+    page.goto(viewer)
+    expect(page.locator(".poster")).to_have_count(1)
+    page.clock.fast_forward(290_000)
+    assert requests == [None]
+    with page.expect_response("**/cartelera.json"):
+        page.clock.fast_forward(10_000)
+    page.wait_for_function("!refreshing")
+
+    def visibility(hidden):
+        page.evaluate(
+            """hidden => {
+            Object.defineProperty(document, 'hidden', { configurable: true, value: hidden });
+            document.dispatchEvent(new Event('visibilitychange'));
+        }""",
+            hidden,
+        )
+
+    visibility(True)
+    page.clock.fast_forward(900_000)
+    assert requests == [None, '"current"']
+    with page.expect_response("**/cartelera.json"):
+        visibility(False)
+    page.wait_for_function("!refreshing")
+    with page.expect_response("**/cartelera.json"):
+        page.clock.fast_forward(300_000)
+    assert requests == [None, '"current"', '"current"', '"current"']
+
+
 def test_cloud_catalog_without_mail(tmp_path):
     from wsgiref.simple_server import make_server
 

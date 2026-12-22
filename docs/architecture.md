@@ -257,8 +257,9 @@ that can retry. Expire abandoned claims and recheck cancellation and
 showtime eligibility before sending. Test the recovery window explicitly.
 
 **Read costs matter even with five users.** A full scan of 165 documents
-every 15 seconds for five open tabs would cost 198,000 document reads per
-hour. The local viewer shares a rendered public catalog across requests.
+every five minutes for five visible cloud tabs would cost 9,900 document
+reads per hour. Hidden tabs pause polling until they become visible.
+The local viewer shares a rendered public catalog across requests.
 It checks SQLite, picker and export file metadata before reuse and bypasses
 the cache when a SQLite journal or WAL is present. The protected API reads
 the feed independently. Firestore uses a small
