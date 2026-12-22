@@ -1,5 +1,40 @@
 # Changelog
 
+## [0.7.0](https://github.com/Yerk0v/suscine-web/releases/tag/v0.7.0) · 2026-12-21
+
+### Changes
+
+- Retry an aborted Firestore schedule write once in a fresh transaction.
+  Recheck stored showtimes and events to avoid duplicate notifications.
+- Manage the worker interval, scheduling, cinema chains, email, browser
+  request budget and any-date window through seven GitHub production
+  variables. The default interval stays at 60 minutes.
+- Preview settings with `scripts/plan-production.sh` or the manual
+  **Configure production** workflow. A workflow apply requires a second
+  approval and a fresh plan matching the reviewed changes.
+- Add a separate, opt-in Workload Identity Federation provider for settings.
+  The image publisher keeps its existing permissions.
+
+### Upgrade and limits
+
+No data migration is required. The settings workflow works with the existing
+v0.6.0 image. Deploy v0.7.0 to pick up the Firestore retry. Publishing
+alone leaves the running image, schedule and access settings unchanged.
+Editing a GitHub variable takes effect only after a Terraform apply.
+
+Follow the [one-time setup](infra/README.md#enable-the-settings-workflow)
+before running a preview from the v0.7.0 tag. Review the project-wide
+Scheduler permissions and production state access. Keep both bootstrap
+switches enabled on subsequent plans while using the workflow.
+
+### Rollback
+
+Restore the previous variable values and review and apply a new settings
+plan. To disable GitHub settings access, use the v0.7.0 bootstrap configuration
+with `enable_github_settings = false` and retain `enable_github_deployments = true`.
+Review the removal plan before applying. Removing workflow access leaves
+the last applied runtime settings in place.
+
 ## [0.6.0](https://github.com/Yerk0v/suscine-web/releases/tag/v0.6.0) · 2026-12-20
 
 ### Changes

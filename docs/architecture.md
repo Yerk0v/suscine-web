@@ -125,7 +125,9 @@ flowchart TB
   A Firestore lease with expiry must also prevent separate job executions
   from overlapping. Preserve chain suspensions across deployments.
 - **Scheduling** stays disabled through the first manual runs. Start
-  hourly only after measuring cost, volume and failure behavior. Keep
+  hourly after measuring cost, volume and failure behavior. The
+  [worker interval](../infra/README.md#change-the-production-interval)
+  controls the Cloud Scheduler trigger. Keep
   collection, matching and delivery together until independent retries
   or scaling justify introducing Pub/Sub.
 - **Observability** tracks last successful checks by chain, deferred
@@ -296,7 +298,7 @@ versioned bucket with [state locking](https://developer.hashicorp.com/terraform/
 Manage application resources in `infra/production` under a separate state
 prefix. Keep privileged Terraform changes owner-reviewed. Terraform manages
 [empty SMTP secrets and a paused schedule](../infra/README.md#email-and-scheduling).
-Add secret values outside Git and Terraform state. Only the hourly trigger
+Add secret values outside Git and Terraform state. Only the scheduled trigger
 uses São Paulo. It calls the worker in the selected application region.
 
 | Bootstrap identity | Planned resource access |

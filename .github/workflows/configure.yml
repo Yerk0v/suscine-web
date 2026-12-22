@@ -1,0 +1,69 @@
+name: Configure production
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: Request a second approval to apply the reviewed changes
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: production-settings
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.repository == 'Yerk0v/suscine-web' && github.actor_id == '71664180' && github.ref_type == 'tag'
+    environment: production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      digest: ${{ steps.settings.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/settings-plan
+        id: settings
+        with:
+          provider: ${{ vars.GCP_SETTINGS_WIF_PROVIDER }}
+        env: &settings
+          SUSCINE_ENABLE_SCHEDULE: ${{ vars.SUSCINE_ENABLE_SCHEDULE }}
+          SUSCINE_ENABLE_CINEMARK: ${{ vars.SUSCINE_ENABLE_CINEMARK }}
+          SUSCINE_ENABLE_CINEPOLIS: ${{ vars.SUSCINE_ENABLE_CINEPOLIS }}
+          SUSCINE_ENABLE_EMAIL: ${{ vars.SUSCINE_ENABLE_EMAIL }}
+          SUSCINE_WORKER_INTERVAL_MINUTES: ${{ vars.SUSCINE_WORKER_INTERVAL_MINUTES }}
+          SUSCINE_WORKER_MAX_REQUESTS: ${{ vars.SUSCINE_WORKER_MAX_REQUESTS }}
+          SUSCINE_WORKER_LOOKAHEAD_DAYS: ${{ vars.SUSCINE_WORKER_LOOKAHEAD_DAYS }}
+
+  apply:
+    needs: plan
+    if: inputs.apply && needs.plan.outputs.digest != ''
+    environment: production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/settings-plan
+        id: settings
+        with:
+          provider: ${{ vars.GCP_SETTINGS_WIF_PROVIDER }}
+        env: *settings
+      - name: Apply only matching changes
+        env:
+          REVIEWED: ${{ needs.plan.outputs.digest }}
+          CURRENT: ${{ steps.settings.outputs.digest }}
+        run: |
+          test -n "$REVIEWED" && test "$CURRENT" = "$REVIEWED" || {
+            echo "Plan changed. Start a new review."
+            exit 1
+          }
+          terraform -chdir=infra/production apply -input=false settings.tfplan

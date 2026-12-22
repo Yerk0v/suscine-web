@@ -149,3 +149,96 @@ run "cinepolis_only" {
     error_message = "The viewer and worker must use the same chain flags without email."
   }
 }
+
+run "every_half_hour" {
+  command = plan
+  variables {
+    enable_worker_egress    = true
+    enable_schedule         = true
+    worker_interval_minutes = 30
+  }
+  assert {
+    condition = (
+      google_cloud_scheduler_job.worker[0].schedule == "0,30 * * * *" &&
+      google_cloud_scheduler_job.worker[0].name == "scin-prod-hourly" &&
+      !google_cloud_scheduler_job.worker[0].paused &&
+      google_cloud_run_v2_job.worker[0].template[0].template[0].containers[0].args == tolist(["worker", "--once", "--firestore-project", var.project_id])
+    )
+    error_message = "Start the same single-cycle worker at minutes 00 and 30."
+  }
+}
+
+run "two_hours_while_paused" {
+  command = plan
+  variables {
+    worker_interval_minutes = 120
+  }
+  assert {
+    condition = (
+      google_cloud_scheduler_job.worker[0].schedule == "0 */2 * * *" &&
+      google_cloud_scheduler_job.worker[0].paused &&
+      length(google_cloud_run_v2_job_iam_member.scheduler) == 0
+    )
+    error_message = "Changing the interval must leave a paused schedule paused."
+  }
+}
+
+run "once_daily" {
+  command = plan
+  variables {
+    worker_interval_minutes = 1440
+  }
+  assert {
+    condition     = google_cloud_scheduler_job.worker[0].schedule == "0 0 * * *"
+    error_message = "Run daily at midnight UTC."
+  }
+}
+
+run "reject_short_interval" {
+  command = plan
+  variables {
+    worker_interval_minutes = 5
+  }
+  expect_failures = [var.worker_interval_minutes]
+}
+
+run "reject_uneven_interval" {
+  command = plan
+  variables {
+    worker_interval_minutes = 90
+  }
+  expect_failures = [var.worker_interval_minutes]
+}
+
+run "custom_worker_limits" {
+  command = plan
+  variables {
+    enable_worker_egress  = true
+    worker_max_requests   = 350
+    worker_lookahead_days = 3
+  }
+  assert {
+    condition = google_cloud_run_v2_job.worker[0].template[0].template[0].containers[0].args == tolist([
+      "worker", "--once", "--firestore-project", var.project_id, "--max-requests", "350", "--days", "3"
+    ])
+    error_message = "Set both limits on the worker only."
+  }
+}
+
+run "reject_invalid_limits" {
+  command = plan
+  variables {
+    worker_max_requests   = 0
+    worker_lookahead_days = 15
+  }
+  expect_failures = [var.worker_max_requests, var.worker_lookahead_days]
+}
+
+run "reject_fractional_limits" {
+  command = plan
+  variables {
+    worker_max_requests   = 3.5
+    worker_lookahead_days = 1.5
+  }
+  expect_failures = [var.worker_max_requests, var.worker_lookahead_days]
+}

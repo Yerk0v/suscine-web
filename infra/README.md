@@ -98,7 +98,8 @@ Bootstrap grants none of these accounts project roles, state access or
 permissions on application resources. The production root grants the
 deployer write access to the Suscine image repository and the viewer and
 worker access to the application database. Keep the state
-bucket and identity policy under owner control. A future Terraform workflow needs a separate identity.
+bucket and identity policy under owner control. The optional
+[settings workflow](#enable-the-settings-workflow) has a separate identity.
 
 ### GitHub Workload Identity Federation
 
@@ -106,7 +107,7 @@ bucket and identity policy under owner control. A future Terraform workflow need
 lets a job exchange a GitHub OIDC token for short-lived credentials.
 No service account key files are needed. The [provider](bootstrap/identity.tf)
 is disabled by default and the impersonation binding is absent. If enabled,
-only the deployer receives a `roles/iam.workloadIdentityUser` binding.
+this release pool grants `roles/iam.workloadIdentityUser` only on the deployer.
 The trust condition checks these [GitHub claims](https://docs.github.com/en/actions/reference/security/oidc)
 together.
 
@@ -452,7 +453,7 @@ checking one test address. To rotate, update the version IDs and verify
 both senders before disabling old versions. To disable email, set `mail`
 back to `null` and review removal of the grants, variables and send flags.
 
-### Hourly worker
+### Worker schedule
 
 The [scheduler](production/scheduler.tf) uses [São Paulo](https://docs.cloud.google.com/scheduler/docs/locations)
 for the trigger and targets the worker in the application region. It starts
@@ -462,10 +463,105 @@ After the controlled trial, keep `enable_worker_egress = true`. Setting
 `enable_schedule = true` grants
 `suscine-scheduler` the invoker role on the worker job and resumes the
 [OAuth trigger](https://docs.cloud.google.com/run/docs/execute/jobs-on-schedule)
-at the top of each UTC hour. Scheduler retries are disabled. Check the
+at the top of each UTC hour by default. Scheduler retries are disabled. Check the
 worker execution logs for completion, since a successful trigger only
 confirms that Cloud Run accepted the request.
 
 Set `enable_schedule = false` to pause future triggers and remove the grant.
 An execution already in progress can finish. Disabling email alone still
 allows collection.
+
+#### Change the production interval
+
+Go to **GitHub → Settings → Environments → production → Environment variables**.
+Set `SUSCINE_WORKER_INTERVAL_MINUTES` to `30` for minutes 00 and 30, or
+`60` to return to hourly runs. Longer options are 120, 180, 240, 360, 480,
+720 and 1440 minutes, starting at midnight UTC. The `-hourly` job ID stays
+the same. Thirty minutes doubles scheduled starts from 24 to 48 per day.
+
+Editing a variable alone does nothing to GCP. Use the manual workflow or
+the local planner below. Both evaluate **all seven settings** together.
+No new application image is needed for a settings change.
+
+| Production variable | Initial value | Effect |
+| --- | --- | --- |
+| `SUSCINE_WORKER_INTERVAL_MINUTES` | `60` | Cloud Scheduler frequency. Local `--interval` is independent. |
+| `SUSCINE_ENABLE_SCHEDULE` | `true` | False pauses future starts and removes the scheduler invocation grant. |
+| `SUSCINE_ENABLE_CINEMARK` | `true` | Include Cinemark in the catalog and worker. |
+| `SUSCINE_ENABLE_CINEPOLIS` | `false` | Keep off until cloud collection is validated. |
+| `SUSCINE_ENABLE_EMAIL` | `true` | False closes cloud signups, stops sending and removes the four SMTP access grants. |
+| `SUSCINE_WORKER_MAX_REQUESTS` | `1000` | Positive browser request budget per chain per cycle. |
+| `SUSCINE_WORKER_LOOKAHEAD_DAYS` | `7` | 1–14 days including today for any-date alerts. Explicit date ranges keep their dates. |
+
+Use lowercase `true` or `false`. Pausing the worker leaves confirmations on
+when email is enabled. Turning email off leaves collection running when
+scheduling is enabled. Check pending deliveries before turning email back on.
+
+#### Enable the settings workflow
+
+The owner performs this setup once after the workflow reaches `main` and
+a reviewed release tag. Keep the release protections described above,
+including the sole required reviewer and no administrator bypass.
+The owner must be able to approve their own runs.
+
+1. Review [the separate settings identity](bootstrap/settings.tf). Initialize
+   the existing production bootstrap backend and retain the original deployment
+   flag. Run from the repository root.
+
+   ```sh
+   terraform -chdir=infra/bootstrap plan -var=project_id=suscine-side-project \
+     -var=enable_github_deployments=true -var=enable_github_settings=true \
+     -out=settings-bootstrap.tfplan
+   ```
+
+2. Expect a new pool, provider, account, custom roles and IAM grants.
+   [Cloud Scheduler permissions](https://docs.cloud.google.com/scheduler/docs/access-control#project-level_iam_management)
+   to pause and update jobs apply project-wide. Keep the project dedicated.
+   Resource bindings allow runtime updates and policy changes on the worker
+   job and two SMTP secrets. Treat this identity as privileged. It can act
+   as runtime accounts and write production state. Its bucket condition
+   allows listing names and limits object access to the production prefix.
+   The image publisher cannot impersonate it.
+3. After review, apply the saved bootstrap plan. Copy the
+   `settings_provider` output to the `GCP_SETTINGS_WIF_PROVIDER` variable
+   in the GitHub `production` environment. Keep both bootstrap switches
+   true on later plans. To disable settings automation, set only
+   `enable_github_settings` to false and review the removal plan.
+
+#### Run a settings change
+
+Open **Actions → Configure production → Run workflow** and select a
+reviewed numeric release tag containing the workflow. The default branch
+and v0.6.0 cannot run this workflow. Alternatively, use
+`gh workflow run configure.yml --ref "$tag" -f apply=false` with the tag
+in `$tag`. Start with a preview. The owner approves access to the protected
+environment for the plan. Review the Terraform diff in the plan job log.
+
+To request an apply, run with the checkbox selected or `-f apply=true`.
+After the plan finishes, review it before approving the second job.
+A no-change plan skips apply. The runner creates a fresh plan and checks
+that its inputs and changes match the reviewed fingerprint before applying
+it. A mismatch requires a new run. No state or plan files are uploaded
+as artifacts. Check the next trigger and the worker logs after applying.
+
+#### Local settings plan
+
+With the existing production backend initialized, Google credentials and
+GitHub CLI access to environment variables, run `scripts/plan-production.sh`.
+It reads the same seven variables. For a frequency change, expect only an
+in-place change to the Scheduler job. If the plan has changes and matches
+your intent, apply the reviewed file and discard it after use.
+
+```sh
+terraform -chdir=infra/production apply settings.tfplan
+gcloud scheduler jobs describe scin-prod-hourly --location=southamerica-east1 \
+  --project=suscine-side-project --format='value(state,schedule,scheduleTime)'
+```
+
+The [planner](../scripts/production.py) preserves the shared image digest
+and viewer access from state. It expects the existing dedicated worker
+network, the Cloud Run URL and reviewed SMTP version pins. Update those
+pins during a credential rotation, including when email is off. Only
+Secret Manager holds the credentials. Handle image upgrades, networking,
+domain changes and secret rotation with a separate owner-reviewed
+infrastructure plan. Plain Terraform commands do not load GitHub variables.
