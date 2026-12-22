@@ -79,7 +79,6 @@ class FirestoreSchedules:
             key = json.dumps([venue, day.isoformat(), url]).encode()
             refs[url] = self.schedules.document(hashlib.sha256(key).hexdigest())
 
-        @firestore.transactional
         def commit(transaction):
             if self.lease:
                 self.lease.check(transaction)
@@ -113,7 +112,7 @@ class FirestoreSchedules:
             result["events"] = list(events.values())
             return result
 
-        return commit(self.client.transaction())
+        return run_transaction(self.client, commit)
 
     @storage_errors()
     def read_schedules(self) -> list[dict]:

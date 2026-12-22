@@ -144,6 +144,13 @@ if needed. Never move an existing tag. To pause future publications, unset
 the repository switch and cancel any pending runs. Disable federation
 through bootstrap to revoke future impersonation.
 
+## Production settings
+
+The [manual settings workflow](../infra/README.md#enable-the-settings-workflow)
+has its own opt-in WIF identity. Publishing a release does not change
+runtime settings. Use a reviewed tag containing the configuration workflow
+when changing production variables.
+
 ## Proposed milestones
 
 | Version | Scope |
@@ -154,7 +161,8 @@ through bootstrap to revoke future impersonation.
 | 0.4.0 | Firestore runtime, Terraform and approved image publishing |
 | 0.5.0 | First controlled cloud trial |
 | 0.6.0 | Cloud viewer and opt-in public HTTPS access |
-| 0.7.0 | Operational monitoring and recovery drills |
+| 0.7.0 | Configurable worker and reviewed production settings |
+| Next | Operational monitoring and recovery drills |
 | 1.0.0 | Stable public contract after release candidate validation |
 
 These milestones guide planning. Choose each version from the actual
